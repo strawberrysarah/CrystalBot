@@ -8,7 +8,8 @@ import {
   ButtonBuilder, 
   ButtonStyle, 
   ComponentType,
-  PermissionFlagsBits
+  PermissionFlagsBits,
+  ChannelType
 } from 'discord.js';
 import mongoose from 'mongoose';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
@@ -19,6 +20,7 @@ dotenv.config();
 // 1. CONFIGURATION & CONSTANTS
 // ==========================================
 const client = new Client({
+  allowedMentions: { parse: ['users'], repliedUser: true },
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
@@ -33,9 +35,10 @@ const PREFIX_REGEX = /^cry!\s*/i;
 const cryCoin = '<:emoji_51:1531598791063638036>';
 const VIP_USER_ID = '1471141307400454245';
 
+const MAIN_SERVER_ID = '1530807035015331891';
 const WELCOME_CHANNEL_ID = '1531265642928541786';
 const GOODBYE_CHANNEL_ID = '1558487271630708756';
-const STARBOARD_CHANNEL_ID = '1558487271630708756';
+const STARBOARD_CHANNEL_ID = '1532734149574660207';
 
 const REACTION_ROLES_MAP = {
   // 1. Gender / Pronouns
@@ -324,9 +327,7 @@ const PICKUP_BANK = [
   "I had a good pickup line ready to go, but you're so good-looking I'm literally speechless.",
   "On a scale of 1 to 10, you're a 9…because I'm the 1 you need.",
   "Want to go outside and get some fresh air with me? You just took my breath away.",
-  "Your lips look lonely. Would they like to meet mine?",
   "I'm not currently an organ donor, but I'd love to give you my heart.",
-  "If you let me borrow a kiss, I promise I'll give it right back.",
   "My mom told me not to talk to strangers online, but I'll make an exception for you.",
   "Trust me, I'm not drunk I'm just intoxicated by you."
 ];
@@ -345,7 +346,8 @@ const plantDocSchema = new mongoose.Schema({
 });
 
 const userProfileSchema = new mongoose.Schema({
-  userId: { type: String, required: true, unique: true },
+  userId: { type: String, required: true },
+  guildId: { type: String, required: true },
   balance: { type: Number, default: 100 },
   bank: { type: Number, default: 0 },
   level: { type: Number, default: 1 },
@@ -386,12 +388,14 @@ const userProfileSchema = new mongoose.Schema({
   anonymousCount: { type: Number, default: 0 }
 });
 
+userProfileSchema.index({ userId: 1, guildId: 1 }, { unique: true });
+
 const User = mongoose.model('CrystalUser', userProfileSchema, 'crystalusers');
 
-async function getUser(userId) {
-  let user = await User.findOne({ userId });
+async function getUser(guildId, userId) {
+  let user = await User.findOne({ guildId, userId });
   if (!user) {
-    user = await User.create({ userId });
+    user = await User.create({ guildId, userId });
   }
 
   if (user.workResetTime && Date.now() >= new Date(user.workResetTime).getTime()) {
@@ -419,623 +423,402 @@ async function addExperience(user, amount, message) {
     user.exp -= needed;
     const bonus = user.level * 50;
     user.balance += bonus;
-    message.channel.send(`🎉 **ASCENSION!** <@${user.userId}> attuned deeper with the crystal realm and reached **Level ${user.level}**! (+${bonus}${cryCoin})`).catch(() => {});
+    message.channel.send(`🎉 <@${user.userId}> hit **Level ${user.level}** and got **${bonus}** ${cryCoin}. All that yapping paid off.`).catch(() => {});
   }
 }
 
 // ==========================================
 // CANVAS RENDER ENGINES
 // ==========================================
-async function renderShipCard(u1, u2, resonance) {
-  const w = 1400;
-  const h = 720;
+// ==========================================
+// CANVAS CARDS (large text, readable on phones)
+// ==========================================
+const UI = { bg: '#111218', panel: '#1b1d27', line: '#2b2e3d', text: '#ffffff', muted: '#b4b8c9', accent: '#8b7cf6', gold: '#f5c451', silver: '#cfd6e4', bronze: '#d99a6c', green: '#4ade80', pink: '#fb7185' };
+
+function baseCard(w, h, accent = UI.accent) {
   const canvas = createCanvas(w, h);
   const ctx = canvas.getContext('2d');
-
-  let glowColor = '#7209b7';
-  let primaryHue = '#f72585';
-  let secondaryHue = '#4cc9f0';
-  let tagline = "DIFFERENT STARS, SAME SKY";
-  let loreReading = "Two souls drifting in sync through parallel galaxies.";
-
-  if (resonance === 100) {
-    glowColor = '#ff0055';
-    primaryHue = '#ff007f';
-    secondaryHue = '#ffd166';
-    tagline = "ETERNAL TWIN FLAMES • ABSOLUTE SOULMATE PERFECTION";
-    loreReading = "The universe stopped in its tracks. A legendary 100% soul resonance!";
-  } else if (resonance >= 90) {
-    glowColor = '#ff4d6d';
-    primaryHue = '#ff007f';
-    secondaryHue = '#b5179e';
-    tagline = "WRITTEN IN THE CONSTELLATIONS • COSMIC HARMONY";
-    loreReading = "Written in the constellations. Absolute cosmic harmony!";
-  } else if (resonance >= 75) {
-    glowColor = '#d946ef';
-    primaryHue = '#ec4899';
-    secondaryHue = '#8b5cf6';
-    tagline = "A POWERFUL CELESTIAL PULL • RADIANT GRAVITY";
-    loreReading = "A powerful celestial pull. The stars shine brightly on this bond!";
-  } else if (resonance >= 50) {
-    glowColor = '#8a2be2';
-    primaryHue = '#c084fc';
-    secondaryHue = '#38bdf8';
-    tagline = "DRIFTING THROUGH PARALLEL GALAXIES";
-    loreReading = "Two souls drifting in sync through parallel galaxies.";
-  } else if (resonance >= 30) {
-    glowColor = '#4361ee';
-    primaryHue = '#7209b7';
-    secondaryHue = '#4cc9f0';
-    tagline = "ORBITING CAUTIOUSLY • REQUIRES PATIENCE";
-    loreReading = "Orbiting cautiously. Requires starlight, care, and patience.";
-  } else if (resonance >= 10) {
-    glowColor = '#3a0ca3';
-    primaryHue = '#5c4d7d';
-    secondaryHue = '#3a0ca3';
-    tagline = "FAINT STATIC • UNSTABLE CELESTIAL FREQUENCY";
-    loreReading = "Faint static resonance. Some planetary interference detected.";
-  } else if (resonance > 0) {
-    glowColor = '#2b0938';
-    primaryHue = '#4a4e69';
-    secondaryHue = '#22223b';
-    tagline = "SUPERNOVA COLLISION • DEFCON 1 DANGER";
-    loreReading = "Supernova alert! Major orbital collapse warning!";
-  } else {
-    glowColor = '#1a0022';
-    primaryHue = '#343a40';
-    secondaryHue = '#212529';
-    tagline = "BLACK HOLE DISASTER • RUN IN OPPOSITE DIRECTIONS";
-    loreReading = "An astral catastrophe. Do not make eye contact.";
-  }
-
-  const bgGrad = ctx.createRadialGradient(w / 2, h / 2, 50, w / 2, h / 2, 850);
-  bgGrad.addColorStop(0, '#1c032e');
-  bgGrad.addColorStop(0.5, '#0d0118');
-  bgGrad.addColorStop(1, '#030006');
-  ctx.fillStyle = bgGrad;
+  ctx.fillStyle = UI.bg;
   ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = accent;
+  ctx.fillRect(0, 0, w, 10);
+  return { canvas, ctx };
+}
 
-  function drawGlowBlob(x, y, r, color) {
-    ctx.save();
-    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-    g.addColorStop(0, color);
-    g.addColorStop(1, 'transparent');
-    ctx.fillStyle = g;
-    ctx.fillRect(x - r, y - r, r * 2, r * 2);
-    ctx.restore();
-  }
-  drawGlowBlob(250, 360, 320, `${primaryHue}33`);
-  drawGlowBlob(1150, 360, 320, `${secondaryHue}33`);
-  drawGlowBlob(700, 360, 420, `${glowColor}44`);
-
-  function drawSparkle(x, y, size, alpha = 0.9) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
-    ctx.shadowColor = primaryHue;
-    ctx.shadowBlur = 12;
-    ctx.beginPath();
-    ctx.moveTo(0, -size);
-    ctx.quadraticCurveTo(0, 0, size, 0);
-    ctx.quadraticCurveTo(0, 0, 0, size);
-    ctx.quadraticCurveTo(0, 0, -size, 0);
-    ctx.quadraticCurveTo(0, 0, 0, -size);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  for (let i = 0; i < 95; i++) {
-    const sx = Math.random() * w;
-    const sy = Math.random() * h;
-    const sr = Math.random() * 1.8 + 0.4;
-    ctx.fillStyle = `rgba(255, 255, 255, ${Math.random() * 0.7 + 0.2})`;
-    ctx.beginPath();
-    ctx.arc(sx, sy, sr, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  const sparkles = [
-    [120, 110, 14], [1280, 110, 14], [120, 610, 12], [1280, 610, 12],
-    [380, 160, 10], [1020, 160, 10], [620, 270, 8], [780, 270, 8],
-    [700, 560, 9]
-  ];
-  sparkles.forEach(([x, y, s]) => drawSparkle(x, y, s));
-
-  function drawMoon(x, y, r, rot) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(rot);
-    ctx.fillStyle = '#ffffff';
-    ctx.shadowColor = '#ffffff';
-    ctx.shadowBlur = 14;
-    ctx.beginPath();
-    ctx.arc(0, 0, r, 0.5 * Math.PI, 1.5 * Math.PI, true);
-    ctx.bezierCurveTo(r * 0.4, -r, r * 0.4, r, 0, r);
-    ctx.fill();
-    ctx.restore();
-  }
-  drawMoon(1290, 90, 24, -0.4);
-  drawMoon(90, 580, 24, 0.4);
-
-  ctx.save();
-  ctx.lineWidth = 16;
-  ctx.strokeStyle = primaryHue;
-  ctx.shadowColor = glowColor;
-  ctx.shadowBlur = 28;
-
-  ctx.beginPath();
-  for (let t = 0; t <= Math.PI * 2; t += 0.02) {
-    const scale = 270;
-    const ix = 700 + (scale * Math.cos(t)) / (1 + Math.sin(t) * Math.sin(t));
-    const iy = 350 + (scale * Math.sin(t) * Math.cos(t)) / (1 + Math.sin(t) * Math.sin(t));
-    if (t === 0) ctx.moveTo(ix, iy);
-    else ctx.lineTo(ix, iy);
-  }
-  ctx.stroke();
-
-  ctx.lineWidth = 5;
-  ctx.strokeStyle = '#ffffff';
-  ctx.shadowBlur = 12;
-  ctx.stroke();
-  ctx.restore();
-
-  function drawHeartPath(cx, cy, s) {
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - s * 0.2);
-    ctx.bezierCurveTo(cx - s * 0.6, cy - s * 0.8, cx - s * 1.1, cy + s * 0.1, cx, cy + s * 0.9);
-    ctx.bezierCurveTo(cx + s * 1.1, cy + s * 0.1, cx + s * 0.6, cy - s * 0.8, cx, cy - s * 0.2);
-    ctx.closePath();
-  }
-
-  ctx.save();
-  drawHeartPath(700, 335, 90);
-  ctx.fillStyle = '#170126';
-  ctx.shadowColor = primaryHue;
-  ctx.shadowBlur = 35;
+function box(ctx, x, y, w, h, color = UI.panel) {
+  ctx.fillStyle = color;
+  drawRoundedRect(ctx, x, y, w, h, 20);
   ctx.fill();
+}
 
-  ctx.lineWidth = 7;
-  ctx.strokeStyle = primaryHue;
-  ctx.stroke();
-
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = '#ffffff';
-  ctx.shadowBlur = 10;
-  ctx.stroke();
-  ctx.restore();
-
-  ctx.save();
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 46px sans-serif';
-  ctx.textAlign = 'center';
+// Draws text and shrinks it until it fits, so long names never overflow
+function label(ctx, text, x, y, size, color = UI.text, align = 'left', maxW = 900, bold = true) {
+  let s = size;
+  do { ctx.font = `${bold ? 'bold ' : ''}${s}px sans-serif`; s -= 2; } while (ctx.measureText(text).width > maxW && s > 16);
+  ctx.fillStyle = color;
+  ctx.textAlign = align;
   ctx.textBaseline = 'middle';
-  ctx.shadowColor = primaryHue;
-  ctx.shadowBlur = 18;
-  ctx.fillText(`${resonance}%`, 700, 350);
-  ctx.restore();
-
-  async function drawAvatarPort(user, cx, cy, r) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(cx, cy, r + 8, 0, Math.PI * 2);
-    ctx.strokeStyle = primaryHue;
-    ctx.lineWidth = 6;
-    ctx.shadowColor = primaryHue;
-    ctx.shadowBlur = 24;
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(cx, cy, r + 3.5, 0, Math.PI * 2);
-    ctx.strokeStyle = secondaryHue;
-    ctx.lineWidth = 3;
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.closePath();
-    ctx.clip();
-
-    try {
-      const url = user.displayAvatarURL({ extension: 'png', forceStatic: true, size: 512 });
-      const img = await loadImage(url);
-      ctx.drawImage(img, cx - r, cy - r, r * 2, r * 2);
-    } catch {
-      ctx.fillStyle = '#2d0c45';
-      ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
-    }
-    ctx.restore();
-
-    drawSparkle(cx, cy - r - 6, 12);
-    drawSparkle(cx, cy + r + 6, 12);
-    drawSparkle(cx - r - 6, cy, 12);
-    drawSparkle(cx + r + 6, cy, 12);
-  }
-
-  await drawAvatarPort(u1, 240, 350, 140);
-  await drawAvatarPort(u2, 1160, 350, 140);
-
-  ctx.save();
-  ctx.fillStyle = '#ffffff';
-  ctx.font = '40px serif';
-  ctx.textAlign = 'center';
-  ctx.shadowColor = '#ffffff';
-  ctx.shadowBlur = 10;
-  ctx.fillText('Celestial Resonance', 700, 80);
-
-  drawMoon(890, 66, 12, -0.2);
-
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(400, 115);
-  ctx.lineTo(1000, 115);
-  ctx.stroke();
-
-  drawSparkle(400, 115, 6);
-  drawSparkle(1000, 115, 6);
-
-  ctx.font = 'bold 15px sans-serif';
-  ctx.fillStyle = '#e8d5f5';
-  ctx.shadowBlur = 0;
-  ctx.fillText(tagline, 700, 138);
-  ctx.restore();
-
-  ctx.save();
-  ctx.textAlign = 'center';
-
-  const part1 = u1.username.slice(0, Math.max(2, Math.ceil(u1.username.length / 2)));
-  const part2 = u2.username.slice(Math.floor(u2.username.length / 2));
-  const combo = `${part1}${part2}`.toUpperCase().replace(/[^A-Z0-9]/gi, '');
-
-  ctx.font = 'bold 36px serif';
-  ctx.fillStyle = '#ffffff';
-  ctx.shadowColor = primaryHue;
-  ctx.shadowBlur = 18;
-  ctx.fillText(`✦   ${combo || 'CELESTIAL'}   ✦`, 700, 560);
-
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(480, 595);
-  ctx.lineTo(920, 595);
-  ctx.stroke();
-
-  ctx.save();
-  drawHeartPath(700, 590, 9);
-  ctx.fillStyle = primaryHue;
-  ctx.shadowColor = primaryHue;
-  ctx.shadowBlur = 10;
-  ctx.fill();
-  ctx.restore();
-
-  ctx.font = 'italic 18px sans-serif';
-  ctx.fillStyle = '#d8b4e2';
-  ctx.shadowBlur = 6;
-  ctx.fillText(loreReading, 700, 635);
-  ctx.restore();
-
-  return canvas.toBuffer('image/png');
+  ctx.fillText(text, x, y);
 }
 
-async function renderGauge(user, pct, label, colors) {
-  const w = 700, h = 240;
-  const canvas = createCanvas(w, h);
-  const ctx = canvas.getContext('2d');
-
-  ctx.fillStyle = '#120422';
-  ctx.fillRect(0, 0, w, h);
-
+async function avatarCircle(ctx, user, cx, cy, r, ring) {
   ctx.save();
   ctx.beginPath();
-  ctx.arc(90, 120, 50, 0, Math.PI * 2);
-  ctx.strokeStyle = colors[0];
-  ctx.lineWidth = 4;
-  ctx.stroke();
-  ctx.closePath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.clip();
+  ctx.fillStyle = UI.line;
+  ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
   try {
-    const avatar = await loadImage(user.displayAvatarURL({ extension: 'png', size: 256 }));
-    ctx.drawImage(avatar, 40, 70, 100, 100);
-  } catch {
-    ctx.fillStyle = '#4a0e4e';
-    ctx.fillRect(40, 70, 100, 100);
-  }
-  ctx.restore();
-
-  const tX = 180, tY = 125, tW = 460, tH = 26;
-  ctx.fillStyle = '#220b3b';
-  drawRoundedRect(ctx, tX, tY, tW, tH, 13);
-  ctx.fill();
-
-  const fW = Math.max(16, (tW * pct) / 100);
-  const grad = ctx.createLinearGradient(tX, 0, tX + tW, 0);
-  colors.forEach((c, idx) => grad.addColorStop(idx / (colors.length - 1), c));
-
-  ctx.fillStyle = grad;
-  drawRoundedRect(ctx, tX, tY, fW, tH, 13);
-  ctx.fill();
-
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 22px sans-serif';
-  ctx.textAlign = 'left';
-  ctx.fillText(user.username.slice(0, 15), tX, 75);
-
-  ctx.font = '16px sans-serif';
-  ctx.fillStyle = '#d8b4e2';
-  ctx.fillText(label.toUpperCase(), tX, 105);
-
-  ctx.font = 'bold 24px sans-serif';
-  ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'right';
-  ctx.fillText(`${pct}%`, tX + tW, 105);
-
-  return canvas.toBuffer('image/png');
-}
-
-async function renderLeaderboardCard(topUsers, authorUser, authorRank, authorMember) {
-  const w = 1200;
-  const h = 760;
-  const canvas = createCanvas(w, h);
-  const ctx = canvas.getContext('2d');
-
-  const bg = ctx.createLinearGradient(0, 0, w, h);
-  bg.addColorStop(0, '#0c0714');
-  bg.addColorStop(0.5, '#160d26');
-  bg.addColorStop(1, '#07040d');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, w, h);
-
-  const bloom = ctx.createRadialGradient(600, 200, 50, 600, 200, 500);
-  bloom.addColorStop(0, 'rgba(114, 9, 183, 0.25)');
-  bloom.addColorStop(1, 'transparent');
-  ctx.fillStyle = bloom;
-  ctx.fillRect(0, 0, w, h);
-
-  ctx.strokeStyle = '#c8a2c8';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(20, 20, w - 40, h - 40);
-
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 32px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('✧ CELESTIAL SOUL LEADERBOARD • TOP 10 ✧', w / 2, 65);
-
-  for (let idx = 0; idx < 10; idx++) {
-    const entry = topUsers[idx];
-    const col = idx < 5 ? 0 : 1;
-    const row = idx % 5;
-    const x = col === 0 ? 55 : 625;
-    const y = 95 + (row * 105);
-
-    ctx.fillStyle = idx === 0 ? 'rgba(255, 215, 0, 0.08)' : 'rgba(255, 255, 255, 0.04)';
-    drawRoundedRect(ctx, x, y, 520, 90, 10);
-    ctx.fill();
-
-    ctx.strokeStyle = idx === 0 ? '#ffd700' : idx === 1 ? '#c0c0c0' : idx === 2 ? '#cd7f32' : 'rgba(255, 255, 255, 0.12)';
-    ctx.lineWidth = 1.5;
-    drawRoundedRect(ctx, x, y, 520, 90, 10);
-    ctx.stroke();
-
-    if (entry) {
-      ctx.fillStyle = idx === 0 ? '#ffd700' : idx === 1 ? '#c0c0c0' : idx === 2 ? '#cd7f32' : '#d8b4e2';
-      ctx.font = 'bold 24px sans-serif';
-      ctx.textAlign = 'left';
-      ctx.fillText(`#${idx + 1}`, x + 18, y + 52);
-
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(x + 95, y + 45, 28, 0, Math.PI * 2);
-      ctx.closePath();
-      ctx.clip();
-      try {
-        const ava = await loadImage(entry.member.user.displayAvatarURL({ extension: 'png', size: 128 }));
-        ctx.drawImage(ava, x + 67, y + 17, 56, 56);
-      } catch {
-        ctx.fillStyle = '#2d0c45';
-        ctx.fillRect(x + 67, y + 17, 56, 56);
-      }
-      ctx.restore();
-
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 20px sans-serif';
-      const name = entry.member.user.username.length > 13 
-        ? entry.member.user.username.substring(0, 11) + '...' 
-        : entry.member.user.username;
-      ctx.fillText(name, x + 140, y + 42);
-
-      ctx.fillStyle = '#b8a9c9';
-      ctx.font = '15px sans-serif';
-      ctx.fillText(`Lvl ${entry.doc.level || 1} • ${(entry.doc.balance || 0).toLocaleString()} Crystals`, x + 140, y + 68);
-    } else {
-      ctx.fillStyle = '#554d66';
-      ctx.font = 'italic 18px sans-serif';
-      ctx.textAlign = 'left';
-      ctx.fillText(`Slot #${idx + 1} Empty`, x + 25, y + 52);
-    }
-
-  }
-
-  ctx.fillStyle = '#1e1133';
-  drawRoundedRect(ctx, 55, 645, 1090, 75, 10);
-  ctx.fill();
-  ctx.strokeStyle = '#f72585';
-  ctx.lineWidth = 2;
-  drawRoundedRect(ctx, 55, 645, 1090, 75, 10);
-  ctx.stroke();
-
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(95, 682, 26, 0, Math.PI * 2);
-  ctx.closePath();
-  ctx.clip();
-  try {
-    const authorAva = await loadImage(authorMember.user.displayAvatarURL({ extension: 'png', size: 128 }));
-    ctx.drawImage(authorAva, 69, 656, 52, 52);
+    ctx.drawImage(await loadImage(user.displayAvatarURL({ extension: 'png', forceStatic: true, size: 256 })), cx - r, cy - r, r * 2, r * 2);
   } catch {}
   ctx.restore();
+  if (ring) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, r + 5, 0, Math.PI * 2);
+    ctx.strokeStyle = ring;
+    ctx.lineWidth = 7;
+    ctx.stroke();
+  }
+}
 
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 20px sans-serif';
-  ctx.textAlign = 'left';
-  ctx.fillText(authorMember.user.username, 140, 678);
+function bar(ctx, x, y, w, h, ratio, color) {
+  ctx.fillStyle = UI.line;
+  drawRoundedRect(ctx, x, y, w, h, h / 2);
+  ctx.fill();
+  if (ratio > 0) {
+    ctx.fillStyle = color;
+    drawRoundedRect(ctx, x, y, Math.max(h, w * Math.min(1, ratio)), h, h / 2);
+    ctx.fill();
+  }
+}
 
-    ctx.fillStyle = '#f72585';
-  ctx.font = 'bold 16px sans-serif';
-  ctx.fillText('YOUR RANK: #' + authorRank, 140, 703);
+async function renderShipCard(u1, u2, score) {
+  const verdict = score === 100 ? 'Perfect. Disgusting. Congrats.'
+    : score >= 90 ? 'The whole server already knows.'
+    : score >= 75 ? 'Explain those late night chats.'
+    : score >= 50 ? 'Somebody text first. We are tired.'
+    : score >= 30 ? 'Besties. Keep it that way.'
+    : score >= 10 ? 'Couples therapy, before the couple.'
+    : 'Run. Opposite directions.';
+  const color = score >= 75 ? UI.pink : score >= 40 ? UI.accent : UI.muted;
+  const { canvas, ctx } = baseCard(1000, 630, color);
+  ctx.translate(0, 90);
+  await avatarCircle(ctx, u1, 185, 185, 125, color);
+  await avatarCircle(ctx, u2, 815, 185, 125, color);
+  const couple = (u1.username.slice(0, Math.ceil(u1.username.length / 2)) + u2.username.slice(Math.floor(u2.username.length / 2))).replace(/[^\p{L}\p{N}]/gu, '').toUpperCase() || 'THE COUPLE';
+  label(ctx, couple, 500, -28, 64, color, 'center', 940);
+  label(ctx, `${score}%`, 500, 185, 110, UI.text, 'center', 300);
+  label(ctx, u1.username, 230, 355, 44, UI.text, 'center', 440);
+  label(ctx, u2.username, 770, 355, 44, UI.text, 'center', 440);
+  bar(ctx, 60, 400, 880, 34, score / 100, color);
+  label(ctx, verdict, 500, 488, 42, UI.text, 'center', 900);
+  return canvas.toBuffer('image/png');
+}
 
-  ctx.fillStyle = '#e9d5ff';
-  ctx.textAlign = 'right';
-  ctx.font = '18px sans-serif';
-  ctx.fillText(`Level ${authorUser.level || 1}  •  ${(authorUser.balance || 0).toLocaleString()} Crystals`, 1110, 688);
+async function renderGauge(user, pct, title, colors) {
+  const { canvas, ctx } = baseCard(1000, 340, colors[0]);
+  await avatarCircle(ctx, user, 160, 175, 105, colors[0]);
+  label(ctx, user.username, 310, 90, 52, UI.text, 'left', 640);
+  label(ctx, title, 310, 160, 36, UI.muted, 'left', 400);
+  label(ctx, `${pct}%`, 940, 160, 66, UI.text, 'right', 220);
+  const grad = ctx.createLinearGradient(310, 0, 940, 0);
+  colors.forEach((c, i) => grad.addColorStop(i / (colors.length - 1), c));
+  bar(ctx, 310, 225, 630, 50, pct / 100, grad);
+  return canvas.toBuffer('image/png');
+}
 
+// mode: 'crystals' (cry!lb) or 'level' (cry!rank)
+async function renderBoardCard(mode, rows, you) {
+  const isLevel = mode === 'level';
+  const accent = isLevel ? UI.accent : UI.gold;
+  const { canvas, ctx } = baseCard(1000, 1310, accent);
+  label(ctx, isLevel ? 'LEVEL RANKING' : 'RICHEST MEMBERS', 40, 75, 56, accent);
+  const value = d => isLevel ? `Lv ${d.level || 1}` : (d.balance || 0).toLocaleString('en-US');
+  const medals = [UI.gold, UI.silver, UI.bronze];
+  for (let i = 0; i < 10; i++) {
+    const y = 135 + i * 102;
+    box(ctx, 30, y, 940, 90);
+    label(ctx, `${i + 1}`, 80, y + 46, 40, medals[i] || UI.muted, 'center', 80);
+    const row = rows[i];
+    if (!row) { label(ctx, 'Open spot', 140, y + 46, 34, UI.muted); continue; }
+    await avatarCircle(ctx, row.member.user, 175, y + 45, 34);
+    label(ctx, row.member.user.username, 230, y + 46, 40, UI.text, 'left', 440);
+    label(ctx, value(row.doc), 940, y + 46, 40, accent, 'right', 250);
+  }
+  box(ctx, 30, 1175, 940, 105, UI.line);
+  label(ctx, `You: #${you.rank}`, 60, 1228, 44, UI.text, 'left', 380);
+  label(ctx, isLevel ? `Lv ${you.doc.level || 1}  |  ${you.doc.exp || 0}/${getRequiredXp(you.doc.level || 1)} XP` : `${value(you.doc)} crystals`, 940, 1228, 38, accent, 'right', 500);
   return canvas.toBuffer('image/png');
 }
 
 async function renderProfileCard(userDoc, member, rankStr, isVip) {
-  const w = 900;
-  const h = 480;
-  const canvas = createCanvas(w, h);
-  const ctx = canvas.getContext('2d');
-
-  const bg = ctx.createLinearGradient(0, 0, w, h);
-  bg.addColorStop(0, '#0f0a1c');
-  bg.addColorStop(0.5, '#1b1030');
-  bg.addColorStop(1, '#090512');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, w, h);
-
-  ctx.strokeStyle = '#c8a2c8';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(15, 15, w - 30, h - 30);
-
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(140, 140, 70, 0, Math.PI * 2);
-  ctx.closePath();
-  ctx.clip();
-  try {
-    const ava = await loadImage(member.user.displayAvatarURL({ extension: 'png', size: 256 }));
-    ctx.drawImage(ava, 70, 70, 140, 140);
-  } catch {}
-  ctx.restore();
-
-  ctx.beginPath();
-  ctx.arc(140, 140, 73, 0, Math.PI * 2);
-  ctx.strokeStyle = '#f72585';
-  ctx.lineWidth = 4;
-  ctx.stroke();
-
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 32px sans-serif';
-  ctx.textAlign = 'left';
-  ctx.fillText(member.user.username, 240, 110);
-
-  ctx.fillStyle = '#d8b4e2';
-  ctx.font = '16px sans-serif';
-  ctx.fillText(isVip ? '👑 Cosmic VIP • Sanctuary Patron' : '💠 Mansion Traveler', 240, 140);
-
-    ctx.fillStyle = '#b8a9c9';
-  ctx.font = '16px sans-serif';
-  ctx.fillText(`Title: ${userDoc.equippedRole || 'Default Prism'}  •  Global Rank: ${rankStr}`, 240, 168);
-
+  const { canvas, ctx } = baseCard(1000, 700);
+  await avatarCircle(ctx, member.user, 150, 160, 100, UI.accent);
+  label(ctx, member.user.username, 290, 100, 56, UI.text, 'left', 670);
+  label(ctx, `${isVip ? 'VIP  |  ' : ''}${userDoc.equippedRole || 'Default Prism'}`, 290, 165, 36, UI.accent, 'left', 670);
+  label(ctx, `Wealth rank ${rankStr}`, 290, 220, 34, UI.muted);
+  const need = getRequiredXp(userDoc.level || 1);
+  label(ctx, `Level ${userDoc.level || 1}`, 40, 320, 40);
+  label(ctx, `${userDoc.exp || 0} / ${need} XP`, 960, 320, 34, UI.muted, 'right');
+  bar(ctx, 40, 355, 920, 34, (userDoc.exp || 0) / need, UI.accent);
   const stats = [
-    { label: 'ATTUNEMENT LEVEL', val: `Level ${userDoc.level || 1} (${userDoc.exp || 0} XP)` },
-    { label: 'LIQUID CRYSTALS', val: `${(userDoc.balance || 0).toLocaleString()} Crystals` },
-    { label: 'ROMANTIC STATUS', val: userDoc.spouseId ? 'Married' : userDoc.datingPartnerId ? 'Dating' : 'Single & Radiant' },
-    { label: 'ANONYMOUS USES', val: `${userDoc.anonymousCount || 0} / 3 Sent` }
+    ['CRYSTALS', (userDoc.balance || 0).toLocaleString('en-US')],
+    ['STATUS', userDoc.spouseId ? 'Married' : userDoc.datingPartnerId ? 'Dating' : 'Single'],
+    ['BLOOMS', `${userDoc.harvestedPlants?.length || 0}`],
+    ['LOVIES', `${userDoc.loviesCount || 0}`]
   ];
-
-  stats.forEach((s, idx) => {
-    const col = idx % 2;
-    const row = Math.floor(idx / 2);
-    const x = 50 + col * 410;
-    const y = 240 + row * 100;
-
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.04)';
-    drawRoundedRect(ctx, x, y, 390, 80, 8);
-    ctx.fill();
-
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
-    ctx.lineWidth = 1;
-    drawRoundedRect(ctx, x, y, 390, 80, 8);
-    ctx.stroke();
-
-    ctx.fillStyle = '#f72585';
-    ctx.font = 'bold 12px sans-serif';
-    ctx.fillText(s.label, x + 20, y + 30);
-
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 18px sans-serif';
-    ctx.fillText(s.val, x + 20, y + 58);
+  stats.forEach(([k, v], i) => {
+    const x = 40 + (i % 2) * 470, y = 420 + Math.floor(i / 2) * 135;
+    box(ctx, x, y, 450, 120);
+    label(ctx, k, x + 30, y + 35, 28, UI.muted);
+    label(ctx, v, x + 30, y + 83, 46, UI.text, 'left', 390);
   });
-
   return canvas.toBuffer('image/png');
 }
 
 async function renderPlantsCard(userDoc, username) {
-  const w = 800;
-  const h = 420;
-  const canvas = createCanvas(w, h);
-  const ctx = canvas.getContext('2d');
-
-  const bg = ctx.createLinearGradient(0, 0, w, h);
-  bg.addColorStop(0, '#0a1410');
-  bg.addColorStop(0.5, '#10241c');
-  bg.addColorStop(1, '#060d0a');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, w, h);
-
-  ctx.strokeStyle = '#2ec4b6';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(15, 15, w - 30, h - 30);
-
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 28px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText(`✧ BOTANICAL SANCTUARY: ${username.toUpperCase()} ✧`, w / 2, 60);
-
-  if (!userDoc.activePlant) {
-    ctx.fillStyle = '#b8a9c9';
-    ctx.font = 'italic 20px sans-serif';
-    ctx.fillText('Your plot is currently empty soil.', w / 2, 210);
-    ctx.fillText('Sow a seed anytime using cry!sow <seed_id>', w / 2, 245);
+  const { canvas, ctx } = baseCard(1000, 560, UI.green);
+  label(ctx, `${username}'s garden`, 40, 80, 56, UI.text, 'left', 920);
+  const plant = userDoc.activePlant;
+  if (!plant) {
+    box(ctx, 40, 150, 920, 260);
+    label(ctx, 'Nothing planted yet', 500, 245, 52, UI.text, 'center');
+    label(ctx, 'Type cry!sow <seed_id> to start', 500, 320, 38, UI.muted, 'center');
   } else {
-    const stage = userDoc.activePlant.stage || 1;
-    const pName = userDoc.activePlant.plantName;
-
-    ctx.fillStyle = '#2ec4b6';
-    ctx.font = 'bold 24px sans-serif';
-    ctx.fillText(`🌱 Active Plant: ${pName}`, w / 2, 120);
-
-    const barX = 150, barY = 160, barW = 500, barH = 24;
-    ctx.fillStyle = '#1e382d';
-    drawRoundedRect(ctx, barX, barY, barW, barH, 12);
-    ctx.fill();
-
-    const fillW = Math.max(24, (barW * stage) / 5);
-    ctx.fillStyle = '#2ec4b6';
-    drawRoundedRect(ctx, barX, barY, fillW, barH, 12);
-    ctx.fill();
-
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 16px sans-serif';
-    ctx.fillText(`Stage ${stage} / 5`, w / 2, 215);
-
-    const lastW = userDoc.activePlant.lastWatered ? new Date(userDoc.activePlant.lastWatered).toLocaleDateString() : 'Never';
-    const fert = userDoc.activePlant.fertilised ? 'Yes (Maxed)' : 'No (Use cry!fertilise)';
-
-    ctx.fillStyle = '#b8a9c9';
-    ctx.font = '16px sans-serif';
-    ctx.fillText(`💧 Last Watered: ${lastW}   •   🧪 Fertilised: ${fert}`, w / 2, 260);
-
-    const harvestCount = userDoc.harvestedPlants ? userDoc.harvestedPlants.length : 0;
-    ctx.fillStyle = '#ffd166';
-    ctx.font = '16px sans-serif';
-    ctx.fillText(`🏆 Historical Blooms Harvested: ${harvestCount}`, w / 2, 330);
+    const stage = plant.stage || 1;
+    label(ctx, plant.plantName, 40, 175, 66, UI.green, 'left', 640);
+    label(ctx, `Stage ${stage}/5`, 960, 175, 50, UI.text, 'right');
+    for (let i = 0; i < 5; i++) box(ctx, 40 + i * 186, 225, 172, 50, i < stage ? UI.green : UI.line);
+    const last = plant.lastWatered ? new Date(plant.lastWatered).toLocaleDateString('en-GB') : 'Never';
+    [['LAST WATERED', last], ['FERTILISED', plant.fertilised ? 'Yes' : 'Not yet']].forEach(([k, v], i) => {
+      box(ctx, 40 + i * 470, 310, 450, 130);
+      label(ctx, k, 70 + i * 470, 348, 28, UI.muted);
+      label(ctx, v, 70 + i * 470, 400, 46, UI.text, 'left', 390);
+    });
   }
-
+  label(ctx, `Total harvests: ${userDoc.harvestedPlants?.length || 0}`, 500, 505, 38, UI.gold, 'center');
   return canvas.toBuffer('image/png');
 }
+
+async function renderWelcomeCard(member) {
+  const { canvas, ctx } = baseCard(1000, 360);
+  await avatarCircle(ctx, member.user, 180, 185, 120, UI.accent);
+  label(ctx, 'WELCOME', 350, 100, 44, UI.accent);
+  label(ctx, member.user.username, 350, 185, 66, UI.text, 'left', 610);
+  label(ctx, `Member #${member.guild.memberCount}`, 350, 270, 40, UI.muted);
+  return canvas.toBuffer('image/png');
+}
+
+// ==========================================
+// SERVER CONFIG, HELP, TOGGLES & TICKETS
+// ==========================================
+const ACCENT = '#8b7cf6';
+const pick = (...lines) => lines[Math.floor(Math.random() * lines.length)];
+class Card extends EmbedBuilder {
+  toJSON() {
+    const { title, description, ...rest } = super.toJSON();
+    const text = [title && `## ${title}`, description].filter(Boolean).join('\n');
+    return text ? { ...rest, description: text } : rest;
+  }
+}
+const homeGuildId = () => process.env.HOME_GUILD_ID || MAIN_SERVER_ID;
+let dbReady = false;
+
+function panel(title, body, color = ACCENT) {
+  return new Card().setColor(color).setDescription(`## ${title}\n${body}`);
+}
+
+const guildConfigSchema = new mongoose.Schema({
+  guildId: { type: String, required: true, unique: true },
+  disabled: { type: Map, of: [String], default: {} }, // channelId -> disabled commands/categories
+  ticketStaffRoleId: String,
+  ticketLogChannelId: String,
+  ticketCategoryId: String,
+  ticketCount: { type: Number, default: 0 }
+});
+const GuildConfig = mongoose.model('CrystalGuild', guildConfigSchema, 'crystalguilds');
+const getConfig = guildId => GuildConfig.findOneAndUpdate({ guildId }, {}, { upsert: true, new: true, setDefaultsOnInsert: true });
+
+// One list drives both cry!help and cry!disable
+const CATEGORIES = {
+  economy: { title: '💎 Economy', cmds: ['work', 'daily', 'beg', 'bal', 'pay', 'lb', 'rank'] },
+  shop: { title: '🛍️ Shop & Roles', cmds: ['shop', 'buy', 'sell', 'inv', 'roleshop', 'buyrole', 'equip', 'unequip', 'myroles'] },
+  games: { title: '🎮 Games', cmds: ['slots', 'rps', 'chessduel', 'trivia', 'imposter', 'imposterlearn', 'crystalstorm', 'cf', 'dice'] },
+  garden: { title: '🌱 Garden', cmds: ['sow', 'water', 'fertilise', 'harvest', 'plants'] },
+  love: { title: '💞 Love', cmds: ['propose', 'breakup', 'marry', 'divorce', 'love', 'partner', 'ship'] },
+  social: { title: '🤝 Social', cmds: ['hug', 'pat', 'kiss', 'highfive', 'dance', 'laugh', 'blush', 'poke', 'pinch', 'bite', 'bonk', 'slap', 'punch'] },
+  fun: { title: '✨ Fun', cmds: ['gay', 'lesbian', 'rate', 'pickup', 'roast', 'anonymous'] },
+  utility: { title: '🧰 Utility', cmds: ['profile', 'cd', 'afk', 'snipe', 'setbirthday', 'updatebirthday', 'removebirthday', 'birthdays', 'userinfo', 'serverinfo'] }
+};
+const ALIASES = { balance: 'bal', send: 'pay', leaderboard: 'lb', p: 'profile', me: 'profile', inventory: 'inv', fertilize: 'fertilise', rockpaperscissors: 'rps', coinflip: 'cf', roll: 'dice', whois: 'userinfo' };
+const categoryOf = cmd => Object.keys(CATEGORIES).find(k => CATEGORIES[k].cmds.includes(cmd));
+
+function helpPage(page) {
+  const keys = page === 0 ? ['economy', 'shop', 'games', 'garden'] : ['love', 'social', 'fun', 'utility'];
+  const body = keys.map(k => `### ${CATEGORIES[k].title}\n${CATEGORIES[k].cmds.map(c => `\`${c}\``).join(' ')}`).join('\n');
+  return panel('CrystalBot Commands', `Start every command with **cry!**\n${body}`).setFooter({ text: `Page ${page + 1}/2 | You read this far. Proud of you.` });
+}
+
+function adminPanel() {
+  return panel('Staff Commands', [
+    '### 🛡️ Moderation', '`ban` `unban` `mute` `unmute` `warn` `warnings` `clearwarns` `purge` `lock` `unlock`',
+    '### ⚙️ Server setup', '`setup-roles` `poll` `ticketsetup`',
+    '### 🔕 Turn commands off or on', '`disable <name> [#channel]`', '`enable <name> [#channel]`', '`disabled`',
+    `Names: any command, \`all\`, or ${Object.keys(CATEGORIES).map(k => `\`${k}\``).join(' ')}`,
+    '### 💎 Crystals', '`ac @user <amount>` `rc @user <amount>`'
+  ].join('\n'));
+}
+
+// Returns true if the command was one of the new ones and has been handled
+async function handleServerCommand(message, command, args, isAdmin) {
+  if (command === 'help') {
+    let page = 0;
+    const row = () => new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId('h0').setLabel('Page 1').setStyle(page === 0 ? ButtonStyle.Primary : ButtonStyle.Secondary),
+      new ButtonBuilder().setCustomId('h1').setLabel('Page 2').setStyle(page === 1 ? ButtonStyle.Primary : ButtonStyle.Secondary));
+    const msg = await message.reply({ embeds: [helpPage(0)], components: [row()] });
+    const col = msg.createMessageComponentCollector({ componentType: ComponentType.Button, time: 120000 });
+    col.on('collect', async i => {
+      if (i.user.id !== message.author.id) return i.reply({ content: 'Type cry!help to get your own.', ephemeral: true });
+      page = i.customId === 'h1' ? 1 : 0;
+      await i.update({ embeds: [helpPage(page)], components: [row()] });
+    });
+    col.on('end', () => msg.edit({ components: [] }).catch(() => {}));
+    return true;
+  }
+
+  const staffAny = isAdmin || [PermissionFlagsBits.ModerateMembers, PermissionFlagsBits.ManageMessages, PermissionFlagsBits.BanMembers].some(p => message.member.permissions.has(p));
+  if (command === 'admin') {
+    await message.reply(staffAny ? { embeds: [adminPanel()] } : 'Only staff can open this.');
+    return true;
+  }
+
+  if (!['disable', 'enable', 'disabled', 'ticketsetup'].includes(command)) return false;
+  if (!isAdmin) { await message.reply('You need Administrator permission for this.'); return true; }
+  const config = await getConfig(message.guild.id);
+  const channel = message.mentions.channels.first() || message.channel;
+
+  if (command === 'disabled') {
+    const lines = [...config.disabled.entries()].filter(([, l]) => l.length).map(([id, l]) => `<#${id}>: ${l.map(x => `\`${x}\``).join(' ')}`);
+    await message.reply({ embeds: [panel('Turned off', lines.join('\n') || 'Everything is on.')] });
+    return true;
+  }
+
+  if (command === 'ticketsetup') {
+    const role = message.mentions.roles.first();
+    const log = message.mentions.channels.first();
+    if (!role || !log?.isTextBased()) { await message.reply('Usage: `cry!ticketsetup @StaffRole #log-channel` (run it where the panel should appear)'); return true; }
+    let category = message.guild.channels.cache.get(config.ticketCategoryId);
+    if (!category) category = await message.guild.channels.create({ name: 'Tickets', type: ChannelType.GuildCategory });
+    Object.assign(config, { ticketStaffRoleId: role.id, ticketLogChannelId: log.id, ticketCategoryId: category.id });
+    await config.save();
+    const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('ticket_open').setLabel('Open a ticket').setEmoji('🎫').setStyle(ButtonStyle.Primary));
+    await message.channel.send({ embeds: [panel('Need help?', 'Press the button to open a private chat with the staff team.')], components: [row] });
+    await message.delete().catch(() => {});
+    return true;
+  }
+
+  const raw = (args.find(a => !a.startsWith('<#')) || '').toLowerCase();
+  const name = ALIASES[raw] || raw;
+  if (name !== 'all' && !CATEGORIES[name] && !categoryOf(name)) { await message.reply(`Usage: \`cry!${command} <command or category> [#channel]\`. See \`cry!admin\` for names.`); return true; }
+  let list = [...(config.disabled.get(channel.id) || [])];
+  if (command === 'disable') list = [...new Set([...list, name])];
+  else list = name === 'all' ? [] : list.filter(x => x !== name);
+  config.disabled.set(channel.id, list);
+  await config.save();
+  const note = command === 'enable' && list.includes('all') ? ' `all` is still off here, so run `cry!enable all` to clear it.' : '';
+  await message.reply(`**${name}** is now ${command === 'disable' ? 'off' : 'on'} in <#${channel.id}>.${note}`);
+  return true;
+}
+
+async function isDisabled(message, command) {
+  const category = categoryOf(command);
+  if (!category) return false; // help, admin, moderation and setup can never be disabled
+  const config = await GuildConfig.findOne({ guildId: message.guild.id });
+  const list = config?.disabled.get(message.channel.id) || [];
+  return list.includes('all') || list.includes(command) || list.includes(category);
+}
+
+const openingTickets = new Set();
+async function buildTranscript(channel) {
+  const all = [];
+  let before;
+  for (let i = 0; i < 10; i++) {
+    const batch = await channel.messages.fetch({ limit: 100, before });
+    if (!batch.size) break;
+    all.push(...batch.values());
+    before = batch.last().id;
+  }
+  return all.reverse().map(m => `[${m.createdAt.toISOString()}] ${m.author.tag}: ${m.content} ${m.attachments.map(a => a.url).join(' ')}`).join('\n') || 'No messages.';
+}
+
+// Buttons are handled here so tickets keep working after a restart
+client.on('interactionCreate', async i => {
+  if (!i.isButton() || !i.customId.startsWith('ticket_') || !i.guild) return;
+  try {
+    await i.deferReply({ ephemeral: true });
+    const config = await getConfig(i.guild.id);
+    const isStaffMember = i.member.roles.cache.has(config.ticketStaffRoleId) || i.member.permissions.has(PermissionFlagsBits.Administrator);
+
+    if (i.customId === 'ticket_open') {
+      const key = `${i.guild.id}_${i.user.id}`;
+      if (openingTickets.has(key)) return i.editReply('Your ticket is already being created.');
+      openingTickets.add(key);
+      try {
+        const channels = await i.guild.channels.fetch();
+        const open = channels.find(c => c?.topic === `ticket:${i.user.id}`);
+        if (open) return await i.editReply(`You already have a ticket: <#${open.id}>`);
+        const num = (await GuildConfig.findOneAndUpdate({ guildId: i.guild.id }, { $inc: { ticketCount: 1 } }, { new: true })).ticketCount;
+        const allow = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles];
+        const channel = await i.guild.channels.create({
+          name: `ticket-${String(num).padStart(4, '0')}`,
+          type: ChannelType.GuildText,
+          parent: config.ticketCategoryId,
+          topic: `ticket:${i.user.id}`,
+          permissionOverwrites: [
+            { id: i.guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
+            { id: i.user.id, allow },
+            { id: config.ticketStaffRoleId, allow },
+            { id: client.user.id, allow: [...allow, PermissionFlagsBits.ManageChannels, PermissionFlagsBits.EmbedLinks] }
+          ]
+        });
+        const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('ticket_close').setLabel('Close ticket').setEmoji('🔒').setStyle(ButtonStyle.Danger));
+        await channel.send({ content: `<@${i.user.id}> <@&${config.ticketStaffRoleId}>`, allowedMentions: { users: [i.user.id], roles: [config.ticketStaffRoleId] }, embeds: [panel(`Ticket #${num}`, 'Tell us what you need. Staff will reply here.')], components: [row] });
+        return await i.editReply(`Your ticket is ready: <#${channel.id}>`);
+      } finally {
+        openingTickets.delete(key);
+      }
+    }
+
+    if (i.customId === 'ticket_close') {
+      const ownerId = i.channel.topic?.replace('ticket:', '');
+      if (!ownerId || (i.user.id !== ownerId && !isStaffMember)) return i.editReply('Only the ticket owner or staff can close this.');
+      const log = i.guild.channels.cache.get(config.ticketLogChannelId);
+      if (!log) return i.editReply('The log channel is missing. Ask an admin to run cry!ticketsetup again.');
+      const file = new AttachmentBuilder(Buffer.from(await buildTranscript(i.channel)), { name: `${i.channel.name}.txt` });
+      await log.send({ content: `**${i.channel.name}** opened by <@${ownerId}>, closed by <@${i.user.id}>`, files: [file], allowedMentions: { parse: [] } });
+      await i.editReply('Transcript saved. Closing in 5 seconds.');
+      setTimeout(() => i.channel.delete().catch(() => {}), 5000);
+    }
+  } catch (err) {
+    console.error('Ticket Error:', err);
+    i.editReply('Ticket failed. Check that I have Manage Channels and Manage Roles.').catch(() => {});
+  }
+});
+
+// Moves old (single-server) data into your main server, then fixes the database index
+client.once('ready', async () => {
+  try {
+    const home = homeGuildId();
+    if (!home) throw new Error('Set HOME_GUILD_ID in your environment to your main server ID.');
+    await User.collection.updateMany({ guildId: { $exists: false } }, { $set: { guildId: home } });
+    await User.syncIndexes();
+    dbReady = true;
+    console.log('Database ready (per-server data)');
+  } catch (err) {
+    console.error('Migration failed, commands are paused:', err);
+  }
+});
 
 // ==========================================
 // 4. GUILD MEMBER EVENT LISTENERS
@@ -1045,64 +828,10 @@ client.on('guildMemberAdd', async (member) => {
     const channel = member.guild.channels.cache.get(WELCOME_CHANNEL_ID);
     if (!channel) return;
 
-    const width = 900;
-    const height = 360;
-    const canvas = createCanvas(width, height);
-    const ctx = canvas.getContext('2d');
+    const attachment = new AttachmentBuilder(await renderWelcomeCard(member), { name: 'welcome-card.png' });
 
-    const bgGrad = ctx.createLinearGradient(0, 0, width, height);
-    bgGrad.addColorStop(0, '#0d0b18');
-    bgGrad.addColorStop(0.5, '#19142b');
-    bgGrad.addColorStop(1, '#08070d');
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, width, height);
-
-    const glowGrad = ctx.createRadialGradient(200, 180, 20, 200, 180, 280);
-    glowGrad.addColorStop(0, 'rgba(147, 112, 219, 0.35)');
-    glowGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = glowGrad;
-    ctx.fillRect(0, 0, width, height);
-
-    ctx.strokeStyle = '#c8a2c8';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(15, 15, width - 30, height - 30);
-
-    const avatarUrl = member.user.displayAvatarURL({ extension: 'png', size: 256 });
-    const avatar = await loadImage(avatarUrl);
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(170, 180, 85, 0, Math.PI * 2, true);
-    ctx.closePath();
-    ctx.clip();
-    ctx.drawImage(avatar, 85, 95, 170, 170);
-    ctx.restore();
-
-    ctx.beginPath();
-    ctx.arc(170, 180, 88, 0, Math.PI * 2, true);
-    ctx.strokeStyle = '#e9d5ff';
-    ctx.lineWidth = 6;
-    ctx.stroke();
-
-    ctx.fillStyle = '#e9d5ff';
-    ctx.font = 'bold 26px sans-serif';
-    ctx.fillText('✧ WELCOME TO THE SANCTUARY ✧', 320, 130);
-
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 42px sans-serif';
-    const cleanTag = member.user.username.length > 16 
-      ? member.user.username.substring(0, 14) + '...' 
-      : member.user.username;
-    ctx.fillText(cleanTag, 320, 195);
-
-    ctx.fillStyle = '#b8a9c9';
-    ctx.font = '22px sans-serif';
-    ctx.fillText(`Traveler #${member.guild.memberCount}`, 320, 245);
-
-    const attachment = new AttachmentBuilder(canvas.toBuffer('image/png'), { name: 'welcome-card.png' });
-    
     await channel.send({
-      content: `Welcome to the server, ${member}! ✨ Take a breath, pick your roles, and enjoy your stay among the stars!`,
+      content: `${member} has arrived. Grab your roles, act normal, fail happily.`,
       files: [attachment]
     });
   } catch (err) {
@@ -1115,10 +844,10 @@ client.on('guildMemberRemove', async (member) => {
     const channel = member.guild.channels.cache.get(GOODBYE_CHANNEL_ID);
     if (!channel) return;
 
-    const goodbyeEmbed = new EmbedBuilder()
+    const goodbyeEmbed = new Card()
       .setColor('#4a6572')
-      .setTitle('✧ Safe Travels... 🌌')
-      .setDescription(`**${member.user.username}** has drifted away from the sanctuary.\nWe wish them peace on their journey through the cosmos.`)
+      .setTitle('👋 And they left')
+      .setDescription(`**${member.user.username}** left. We will pretend to be fine.`)
       .setFooter({ text: `Member count now: ${member.guild.memberCount}` })
       .setTimestamp();
 
@@ -1146,6 +875,7 @@ client.on('messageReactionAdd', async (reaction, user) => {
 
   const guild = reaction.message.guild;
   if (!guild) return;
+  if (reaction.message.author?.id !== client.user.id || !reaction.message.embeds[0]?.description?.includes(`<@&${roleId}>`)) return;
 
   try {
     const member = await guild.members.fetch(user.id);
@@ -1172,6 +902,7 @@ client.on('messageReactionRemove', async (reaction, user) => {
 
   const guild = reaction.message.guild;
   if (!guild) return;
+  if (reaction.message.author?.id !== client.user.id || !reaction.message.embeds[0]?.description?.includes(`<@&${roleId}>`)) return;
 
   try {
     const member = await guild.members.fetch(user.id);
@@ -1204,11 +935,11 @@ client.on('messageReactionAdd', async (reaction, user) => {
     const starChannel = reaction.message.guild.channels.cache.get(STARBOARD_CHANNEL_ID);
     if (!starChannel || starChannel.id === reaction.message.channel.id) return;
 
-    const starEmbed = new EmbedBuilder()
+    const starEmbed = new Card()
       .setColor('#ffd700')
       .setAuthor({ name: reaction.message.author.tag, iconURL: reaction.message.author.displayAvatarURL({ dynamic: true }) })
-      .setDescription(reaction.message.content || '*[Image / Embed Payload]*')
-      .addFields({ name: 'Source', value: `[Jump to Starlight Message](${reaction.message.url})`, inline: true })
+      .setDescription(reaction.message.content || '*(picture, no words needed)*')
+      .addFields({ name: 'Source', value: `[Go see it](${reaction.message.url})`, inline: true })
       .setFooter({ text: `Message ID: ${reaction.message.id} • 5x${reaction.emoji.name}` })
       .setTimestamp(reaction.message.createdAt);
 
@@ -1217,7 +948,7 @@ client.on('messageReactionAdd', async (reaction, user) => {
     }
 
     await starChannel.send({
-      content: `✧ **Celestial Immortalization** in <#${reaction.message.channel.id}>! ✧`,
+      content: `⭐ **This one is going in the history books** from <#${reaction.message.channel.id}>`,
       embeds: [starEmbed]
     }).catch(() => {});
   }
@@ -1251,6 +982,7 @@ client.once('ready', () => {
     const currentMonth = now.getMonth() + 1;
     const currentYear = now.getFullYear();
 
+    if (!dbReady) return;
     const birthdayUsers = await User.find({
       'birthday.day': currentDay,
       'birthday.month': currentMonth,
@@ -1262,15 +994,10 @@ client.once('ready', () => {
       doc.lastBirthdayYear = currentYear;
       await doc.save();
 
-      for (const guild of client.guilds.cache.values()) {
-        const member = guild.members.cache.get(doc.userId);
-        if (member) {
-          const defaultChannel = guild.systemChannel || guild.channels.cache.find(c => c.isTextBased() && c.permissionsFor(guild.members.me).has('SendMessages'));
-          if (defaultChannel) {
-            defaultChannel.send(`🎂 **CELESTIAL BIRTHDAY BLESSING!** Happy Birthday <@${doc.userId}>! ✨ May your year shine brilliant across the cosmos. (+500 ${cryCoin} deposited!)`);
-          }
-          break;
-        }
+      const guild = client.guilds.cache.get(doc.guildId);
+      const channel = guild?.systemChannel;
+      if (channel && await guild.members.fetch(doc.userId).catch(() => null)) {
+        channel.send(`🎂 Happy birthday <@${doc.userId}>! One year older, **500** ${cryCoin} richer. Fair trade.`).catch(() => {});
       }
     }
   }, 1800000);
@@ -1280,44 +1007,46 @@ client.once('ready', () => {
 // 7. MESSAGE DISPATCHER & COMMAND ROUTING
 // ==========================================
 client.on('messageCreate', async message => {
-  if (message.author.bot || !message.guild) return;
+  if (message.author.bot || !message.guild || !dbReady) return;
+  const gid = message.guild.id;
+  const isHome = gid === homeGuildId();
 
   // AFK AUTO-RESPONSE & CLEAR ENGINE
-  if (global.afkUsers.has(message.author.id)) {
-    const afkData = global.afkUsers.get(message.author.id);
-    global.afkUsers.delete(message.author.id);
-    const timeAway = formatDuration(Math.floor((Date.now() - afkData.timestamp) / 1000));
-    message.reply(`✨ Welcome back, <@${message.author.id}>! I removed your AFK status. You drifted away for **${timeAway}**.`).then(m => setTimeout(() => m.delete().catch(() => {}), 5000));
+  if (global.afkUsers.has(`${gid}_${message.author.id}`)) {
+    const afkData = global.afkUsers.get(`${gid}_${message.author.id}`);
+    global.afkUsers.delete(`${gid}_${message.author.id}`);
+    const timeAway = formatDuration(Math.max(1, Math.floor((Date.now() - afkData.timestamp) / 1000)));
+    message.reply(`👀 Look who is back, <@${message.author.id}>. Gone for **${timeAway}**.`).then(m => setTimeout(() => m.delete().catch(() => {}), 5000));
   }
 
   if (message.mentions.users.size > 0) {
     message.mentions.users.forEach(u => {
-      if (global.afkUsers.has(u.id)) {
-        const data = global.afkUsers.get(u.id);
+      if (global.afkUsers.has(`${gid}_${u.id}`)) {
+        const data = global.afkUsers.get(`${gid}_${u.id}`);
         const timeAway = formatDuration(Math.floor((Date.now() - data.timestamp) / 1000));
-        message.channel.send(`🌙 **${u.username}** is currently AFK: *${data.reason}* (${timeAway} ago)`).then(m => setTimeout(() => m.delete().catch(() => {}), 6000));
+        message.channel.send(`💤 **${u.username}** is away: ${data.reason} (${timeAway} ago). Yelling will not help.`).then(m => setTimeout(() => m.delete().catch(() => {}), 6000));
       }
     });
   }
 
   // XP Engine
-  if (!xpCooldowns.has(message.author.id)) {
-    xpCooldowns.add(message.author.id);
-    setTimeout(() => xpCooldowns.delete(message.author.id), 30000);
+  if (!xpCooldowns.has(`${gid}_${message.author.id}`)) {
+    xpCooldowns.add(`${gid}_${message.author.id}`);
+    setTimeout(() => xpCooldowns.delete(`${gid}_${message.author.id}`), 30000);
 
-    const user = await getUser(message.author.id);
+    const user = await getUser(gid, message.author.id);
     const earnedXp = Math.floor(Math.random() * 16) + 25;
     await addExperience(user, earnedXp, message);
     await user.save();
   }
 
   // Easter Egg Triggers (Only for casual chat, commands bypass)
-  if (!PREFIX_REGEX.test(message.content) && message.content.toLowerCase().includes('sarah')) {
-    return message.channel.send("*🥹 Ikrr Sarah is so peak, you are peak too twin...*");
+  if (isHome && !PREFIX_REGEX.test(message.content) && message.content.toLowerCase().includes('sarah')) {
+    return message.channel.send(pick('Sarah mentioned. Everyone act natural. ✨', 'Ikrr, Sarah is so peak. You are peak too, twin. 🥹', 'Did someone say Sarah? Best part of my day.'));
   }
 
   if (message.content.toLowerCase().trim() === 'cry!cry') {
-    return message.channel.send("Why are you crying sweetie, are you missing anyone?");
+    return message.channel.send(pick('Who did this? Sit. Tissues are free, crystals are not. 🥹', 'Aww, no tears on my floor. Who are we missing? 🫂', 'Why are you crying sweetie? I am right here.'));
   }
 
   // Verify prefix match
@@ -1329,48 +1058,24 @@ client.on('messageCreate', async message => {
 
   try {
     const isVip = message.author.id === VIP_USER_ID;
-    const isStaff = message.member.permissions.has(PermissionFlagsBits.Administrator) ||
-                    message.member.permissions.has(PermissionFlagsBits.ModerateMembers) ||
-                    message.member.permissions.has(PermissionFlagsBits.ManageMessages) ||
-                    isVip;
+    const isAdmin = message.member.permissions.has(PermissionFlagsBits.Administrator) || (isVip && isHome);
+    const can = perm => isAdmin || message.member.permissions.has(perm);
+    if (await handleServerCommand(message, command, args, isAdmin)) return;
+    if (await isDisabled(message, ALIASES[command] || command)) {
+      return message.reply('Not here, bestie. That one is off in this channel.').then(m => setTimeout(() => m.delete().catch(() => {}), 5000));
+    }
 
     // ==========================================
     // MODULE: UTILITY
     // ==========================================
-    if (command === 'cmds') {
-      const cmdsEmbed = new EmbedBuilder()
-        .setTitle('✧ CRYSTALBOT COMMAND REGISTRY ✧')
-        .setColor('#2d0c45')
-        .setDescription(
-          `**🪙 Economy:** \`work\`, \`bal\`, \`daily\`, \`pay\`, \`lb\`\n` +
-          `**🛍️ Market:** \`shop\`, \`buy\`, \`sell\`, \`inv\`\n` +
-          `**👗 Wardrobe:** \`roleshop\`, \`buyrole\`, \`equip\`, \`unequip\`, \`myroles\`\n` +
-          `**🌱 Nursery:** \`sow\`, \`water\`, \`fertilise\`, \`harvest\`, \`plants\`\n` +
-          `**♟️ Games & Gambling:** \`chessduel\`, \`imposter\`, \`imposterlearn\`, \`trivia\`, \`slots\`, \`beg\`, \`rps\`\n` +
-          `**💍 Romance:** \`propose\`, \`marry\`, \`divorce\`, \`partner\`, \`love\`, \`ship\`\n` +
-          `**✨ Social:** \`slap\`, \`bonk\`, \`poke\`, \`punch\`, \`pinch\`, \`bite\`, \`hug\`, \`kiss\`, \`pat\`, \`highfive\`, \`dance\`, \`laugh\`, \`blush\`, \`twerk\`\n` +
-          `**🔮 Identity & Fun:** \`gay\`, \`lesbian\`, \`rate\`, \`cf\`, \`dice\`, \`crystalstorm\`, \`pickup\`, \`roast\`, \`anonymous\`\n` +
-          `**🛡️ Moderation:** \`ban\`, \`unban\`, \`mute\` (\`timeout\`), \`unmute\` (\`untimeout\`), \`purge\`, \`warn\`, \`warnings\`, \`clearwarns\`, \`lock\`, \`unlock\`\n` +
-          `**📅 Birthday & AFK:** \`setbirthday\`, \`updatebirthday\`, \`removebirthday\`, \`birthdays\`, \`afk\`, \`snipe\`\n` +
-          `**ℹ️ Info:** \`userinfo\`, \`serverinfo\`\n` +
-          `**🛡️ Admin:** \`setup-roles\`, \`poll\`, \`ac\`, \`rc\`\n` +
-          `**⚙️ Utility:** \`profile\`, \`rank\`, \`cd\`, \`cmds\`, \`help\`\n` +
-          `━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-          `*💡 Use \`cry!help\` to access the interactive category guide and rules!*`
-        )
-        .setFooter({ text: 'CrystalBot OS • High Frequency Engine' });
-
-      return message.reply({ embeds: [cmdsEmbed] });
-    }
-
     if (command === 'cd') {
-      const user = await getUser(message.author.id);
+      const user = await getUser(gid, message.author.id);
 
-      const workRem = getCooldownTimeRemaining(`work_${message.author.id}`, 180000);
-      const begRem = getCooldownTimeRemaining(`beg_${message.author.id}`, 180000);
-      const chessRem = getCooldownTimeRemaining(`chess_${message.author.id}`, 180000);
-      const imposterRem = getCooldownTimeRemaining('imposter_global', 600000);
-      const stormRem = getCooldownTimeRemaining('crystalstorm_global', 10800000);
+      const workRem = getCooldownTimeRemaining(`${gid}_work_${message.author.id}`, 180000);
+      const begRem = getCooldownTimeRemaining(`${gid}_beg_${message.author.id}`, 180000);
+      const chessRem = getCooldownTimeRemaining(`${gid}_chess_${message.author.id}`, 180000);
+      const imposterRem = getCooldownTimeRemaining(`${gid}_imposter_global`, 600000);
+      const stormRem = getCooldownTimeRemaining(`${gid}_crystalstorm_global`, 10800000);
 
       let dailyStr = 'READY';
       if (user.dailyLastClaimed) {
@@ -1390,197 +1095,30 @@ client.on('messageCreate', async message => {
         if (diff < 86400000) waterStr = formatDuration(Math.ceil((86400000 - diff) / 1000));
       }
 
-      const cdEmbed = new EmbedBuilder()
-        .setTitle('✧ ASTRAL TEMPORAL LEDGER ✧')
-        .setColor('#1a0826')
-        .setDescription(
-          `**⛏️ Work Shift:** \`${formatDuration(workRem)}\` *(Attempts: ${user.workAttempts}/40)*\n` +
-          `**🤲 Begging:** \`${formatDuration(begRem)}\` *(Attempts: ${user.begAttempts}/20)*\n` +
-          `**🎁 Daily Allowance:** \`${dailyStr}\`\n` +
-          `**🌱 Plant Hydration:** \`${waterStr}\`\n` +
-          `**💍 Partner Lovies:** \`${loveStr}\`\n` +
-          `**♟️ Chess Duel:** \`${formatDuration(chessRem)}\`\n` +
-          `━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-          `**🏰 Mansion Imposter:** \`${formatDuration(imposterRem)}\` *(Global)*\n` +
-          `**⚡ Crystalstorm:** \`${formatDuration(stormRem)}\` *(Global)*`
-        )
-        .setFooter({ text: `Temporal records for ${message.author.username}` });
+      const show = v => (v === 'READY' ? '**Ready**' : v);
+      const cdEmbed = panel('⏳ Cooldowns', [
+        `⛏️ Work: ${show(formatDuration(workRem))} (${user.workAttempts}/40)`,
+        `🤲 Beg: ${show(formatDuration(begRem))} (${user.begAttempts}/20)`,
+        `🎁 Daily: ${show(dailyStr)}`, `🌱 Water: ${show(waterStr)}`, `💞 Lovies: ${show(loveStr)}`,
+        `♟️ Chess: ${show(formatDuration(chessRem))}`, `🏰 Imposter: ${show(formatDuration(imposterRem))}`,
+        `⚡ Crystalstorm: ${show(formatDuration(stormRem))}`
+      ].join('\n')).setFooter({ text: 'Patience. It is free, unlike the rings.' });
 
       return message.reply({ embeds: [cdEmbed] });
-    }
-
-    if (command === 'help') {
-      const getHelpPage = (cat) => {
-        const embed = new EmbedBuilder().setColor('#2d0c45');
-
-        if (cat === 'landing') {
-          embed.setTitle('✧ CRYSTALBOT OPERATING SYSTEM ✧')
-            .setDescription(
-              "Welcome to **CrystalBot**! An aesthetic, feature-rich crystal sanctuary.\n\n" +
-              "**Prefixes Supported:** `cry!`, `Cry!`, `CRY!`, or with a space (e.g. `Cry! work`)\n" +
-              "Use the interactive buttons below to browse commands and cooldowns by category!"
-            )
-            .addFields(
-              { name: '🪙 Economy', value: 'Mining shifts, clean purse ledgers, and allowance.', inline: true },
-              { name: '🛍️ Market & Wardrobe', value: 'Item stores, geode seeds, and 31 vanity roles.', inline: true },
-              { name: '🌱 Botanical Nursery', value: 'Grow, water, fertilise, and quiz-harvest plants.', inline: true },
-              { name: '♟️ Games & Gambling', value: 'Tactical chess duels, slots, and Mansion Imposter.', inline: true },
-              { name: '💍 Romance & Social', value: 'Dating, starlight weddings, and CDN interactions.', inline: true },
-              { name: '🔮 Identity & Fun', value: 'Gay/lesbian gauges, crystalstorms, and roasts.', inline: true },
-              { name: '🛡️ Moderation', value: 'Bans, mutes, purges, warnings, and channel locks.', inline: true },
-              { name: '📅 Community & Utility', value: 'Birthdays, AFK status, snipes, and server info.', inline: true },
-              { name: '⭐ Starboard', value: '5-reaction auto-immortalization hall of fame.', inline: true }
-            );
-
-        } else if (cat === 'econ') {
-          embed.setTitle('✧ MODULE: ECONOMY ✧')
-            .setDescription(
-              "`cry!work` — Mine 20-80 crystals (3m CD). 40 shifts triggers a 24h reset!\n" +
-              "`cry!bal [@user]` — Inspect your liquid crystal purse (1m CD).\n" +
-              "`cry!daily` — Collect your 667 crystal daily grant (24h CD).\n" +
-              "`cry!pay @user <amt>` — Transfer crystals from your purse (1m CD).\n" +
-              "`cry!lb` / `cry!rank` — Top 10 Celestial Leaderboard Canvas card (1m CD)."
-            );
-
-        } else if (cat === 'market') {
-          embed.setTitle('✧ MODULE: MARKET & WARDROBE ✧')
-            .setDescription(
-              "`cry!shop` — Browse Mental, Nursery, and Jewellery catalogs.\n" +
-              "`cry!buy <item_id> [qty]` — Purchase an item using crystals.\n" +
-              "`cry!sell <item_id> [qty]` — Sell back items for 50% refund.\n" +
-              "`cry!inv` — Inspect your current backpack.\n" +
-              "`cry!roleshop` — Browse the 31 unique vanity cosmetic titles.\n" +
-              "`cry!buyrole <id>` — Purchase and equip a role instantly.\n" +
-              "`cry!equip <id/name>` / `cry!unequip` — Sync and wear your server role!\n" +
-              "`cry!myroles` — View all owned titles."
-            );
-
-        } else if (cat === 'nursery') {
-          embed.setTitle('✧ MODULE: BOTANICAL NURSERY ✧')
-            .setDescription(
-              "`cry!sow <seed_id>` — Plant a seed in your private sanctuary.\n" +
-              "`cry!water` — Hydrate your plant (24h CD). Missing >3 days wilts it!\n" +
-              "`cry!fertilise` — Use cocopeat once per plant to jump 2 stages instantly.\n" +
-              "`cry!harvest` — Answer a botanical quiz on your plant to reap crystals!\n" +
-              "`cry!plants` — View your HD Greenhouse Canvas card."
-            );
-
-        } else if (cat === 'games') {
-          embed.setTitle('✧ MODULE: GAMES & GAMBLING ✧')
-            .setDescription(
-              "`cry!chessduel @user <wager>` — 3-minute tactical RPS duel!\n" +
-              "`cry!imposter` — 4-phase Murder Mystery (10m Server Global CD).\n" +
-              "`cry!imposterlearn` — Complete rules & roles guide for Imposter.\n" +
-              "`cry!trivia` — 15-second answering race for crystals.\n" +
-              "`cry!slots <bet>` — Spin the crystal reels (3m CD).\n" +
-              "`cry!beg` — Beg for 0-67 crystals (3m CD, 20 attempts limit).\n" +
-              "`cry!rps <bet> <r/p/s>` — Rock Paper Scissors against the bot."
-            );
-
-        } else if (cat === 'romance') {
-          embed.setTitle('✧ MODULE: ROMANCE & SOCIAL ✧')
-            .setDescription(
-              "`cry!propose @user` — Propose with a normal ring to become BF/GF!\n" +
-              "`cry!marry @user` — Bind souls with a wedding ring!\n" +
-              "`cry!divorce` — Break celestial bonds (with troll ping).\n" +
-              "`cry!partner [@user]` — View dating, marriage, and lovies codex.\n" +
-              "`cry!love` — Send daily affection to your spouse (24h CD).\n" +
-              "`cry!ship @user [@user2]` — HD Astral Gate Canvas card (3m CD, 0s for VIP).\n\n" +
-              "**Social Actions (1m CD):**\n" +
-              "`slap`, `bonk`, `poke`, `punch`, `pinch`, `bite`, `hug`, `kiss`, `pat`, `highfive`, `dance`, `laugh`, `blush`, `twerk`"
-            );
-
-        } else if (cat === 'fun') {
-          embed.setTitle('✧ MODULE: FUN & COMMUNITY ✧')
-            .setDescription(
-              "`cry!gay` / `cry!lesbian` / `cry!rate` — Dynamic canvas gauges!\n" +
-              "`cry!cf` — Animated crystal coin toss (zero-bet utility).\n" +
-              "`cry!dice` — Animated six-sided crystal die roll (zero-bet utility).\n" +
-              "`cry!crystalstorm` — Bless a random active user with 500 crystals (3h Global CD)!\n" +
-              "`cry!pickup` / `cry!roast` — Aesthetic charm or ruthless burns.\n" +
-              "`cry!anonymous <msg>` — Send an untraceable message (3 uses max).\n" +
-              "`cry!profile` — View your HD Celestial Soul Card.\n" +
-              "`cry!afk [reason]` — Set your AFK status with automatic time tracker.\n" +
-              "`cry!snipe` — Reveal the last deleted message (role-hierarchy protected)."
-            );
-
-        } else if (cat === 'birthday') {
-          embed.setTitle('✧ MODULE: BIRTHDAY LEDGER ✧')
-            .setDescription(
-              "`cry!setbirthday DD/MM` — Register your birthday on the starlight ledger.\n" +
-              "`cry!updatebirthday DD/MM` — Update your existing birthday date.\n" +
-              "`cry!removebirthday` — Delete your birthday from the database.\n" +
-              "`cry!birthdays` — View upcoming server member birthdays.\n\n" +
-              "🎁 *CrystalBot awards 500 crystals and an automated midnight blessing on your birthday!*"
-            );
-
-        } else if (cat === 'mod') {
-          embed.setTitle('✧ MODULE: MODERATION & STAFF ✧')
-            .setDescription(
-              "*(Requires Staff Permissions or VIP)*\n\n" +
-              "`cry!ban @user [reason]` — Permanently ban a member.\n" +
-              "`cry!unban <userId>` — Lift a ban using user ID.\n" +
-              "`cry!mute @user <10m/1h/1d> [reason]` (or `timeout`) — Mute a member natively.\n" +
-              "`cry!unmute @user` (or `untimeout`) — Remove a mute/timeout early.\n" +
-              "`cry!purge <1-100>` — Bulk clear messages cleanly.\n" +
-              "`cry!warn @user <reason>` — Log an infraction to the database.\n" +
-              "`cry!warnings @user` — Check a user's infraction history.\n" +
-              "`cry!clearwarns @user` — Reset a user's warning record.\n" +
-              "`cry!lock` / `cry!unlock` — Lockdown or reopen current channel.\n" +
-              "`cry!poll <question>` — Start an interactive community poll.\n" +
-              "`cry!setup-roles` — Deploy all 6 reaction-role embeds.\n" +
-              "`cry!ac @user <amt>` / `cry!rc @user <amt>` — Add or deduct crystals.\n" +
-              "`cry!userinfo [@user]` / `cry!serverinfo` — Inspect member or server data."
-            );
-        }
-
-        embed.setFooter({ text: 'CrystalBot OS • Navigate using the buttons below' });
-        return embed;
-      };
-
-      const helpRow1 = new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId('help_econ').setLabel('Economy').setStyle(ButtonStyle.Primary).setEmoji('🪙'),
-        new ButtonBuilder().setCustomId('help_market').setLabel('Market').setStyle(ButtonStyle.Primary).setEmoji('🛍️'),
-        new ButtonBuilder().setCustomId('help_nursery').setLabel('Nursery').setStyle(ButtonStyle.Primary).setEmoji('🌱'),
-        new ButtonBuilder().setCustomId('help_games').setLabel('Games').setStyle(ButtonStyle.Primary).setEmoji('♟️')
-      );
-
-      const helpRow2 = new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId('help_romance').setLabel('Romance').setStyle(ButtonStyle.Secondary).setEmoji('💍'),
-        new ButtonBuilder().setCustomId('help_fun').setLabel('Fun & AFK').setStyle(ButtonStyle.Secondary).setEmoji('🔮'),
-        new ButtonBuilder().setCustomId('help_birthday').setLabel('Birthday').setStyle(ButtonStyle.Success).setEmoji('🎂'),
-        new ButtonBuilder().setCustomId('help_mod').setLabel('Moderation').setStyle(ButtonStyle.Danger).setEmoji('🛡️')
-      );
-
-      const helpMsg = await message.reply({ embeds: [getHelpPage('landing')], components: [helpRow1, helpRow2] });
-      const collector = helpMsg.createMessageComponentCollector({ componentType: ComponentType.Button, time: 60000 });
-
-      collector.on('collect', async i => {
-        if (i.user.id !== message.author.id) return i.reply({ content: "Run cry!help to open your own guide!", ephemeral: true });
-        const cat = i.customId.replace('help_', '');
-        await i.update({ embeds: [getHelpPage(cat)], components: [helpRow1, helpRow2] });
-      });
-
-      collector.on('end', () => {
-        helpRow1.components.forEach(b => b.setDisabled(true));
-        helpRow2.components.forEach(b => b.setDisabled(true));
-        helpMsg.edit({ components: [helpRow1, helpRow2] }).catch(() => {});
-      });
-      return;
     }
 
     // ==========================================
     // MODULE: PROFILE & RANK CARDS
     // ==========================================
     if (command === 'profile' || command === 'p' || command === 'me') {
-      const cd = checkCooldown(`prof_${message.author.id}`, 60000);
-      if (cd > 0 && !isVip) return message.reply(`⏳ Profile synchronization resting. Wait **${cd}s**.`);
+      const cd = checkCooldown(`${gid}_prof_${message.author.id}`, 60000);
+      if (cd > 0 && !isVip) return message.reply(`⏳ You still look the same. **${cd}s**.`);
 
       const targetMember = message.mentions.members.first() || message.member;
-      const userDoc = await getUser(targetMember.id);
+      const userDoc = await getUser(gid, targetMember.id);
       const isTargetVip = targetMember.id === VIP_USER_ID;
 
-      const allSorted = await User.find({}).sort({ balance: -1 });
+      const allSorted = await User.find({ guildId: gid }).sort({ balance: -1 });
       const rankIdx = allSorted.findIndex(u => u.userId === targetMember.id);
       const rankStr = rankIdx !== -1 ? `#${rankIdx + 1}` : 'Unranked';
 
@@ -1591,45 +1129,37 @@ client.on('messageCreate', async message => {
     }
 
     if (command === 'rank' || command === 'lb' || command === 'leaderboard') {
-      const cd = checkCooldown(`lb_${message.author.id}`, 60000);
-      if (cd > 0 && !isVip) return message.reply(`⏳ Wait **${cd}s**.`);
+      const mode = command === 'rank' ? 'level' : 'crystals';
+      const cd = checkCooldown(`${gid}_${mode}_${message.author.id}`, 60000);
+      if (cd > 0 && !isVip) return message.reply(`⏳ Easy, speedrunner. **${cd}s** left.`);
 
-      const allUsers = await User.find({}).sort({ balance: -1 }).limit(100);
-      const top10List = [];
+      const authorDoc = await getUser(gid, message.author.id);
+      const sort = mode === 'level' ? { level: -1, exp: -1 } : { balance: -1 };
+      const all = await User.find({ guildId: gid }).sort(sort);
+      const ids = all.slice(0, 100).map(d => d.userId);
+      const members = await message.guild.members.fetch({ user: ids });
+      const rows = all.slice(0, 100).filter(d => members.has(d.userId)).slice(0, 10).map(doc => ({ doc, member: members.get(doc.userId) }));
+      const rank = all.findIndex(d => d.userId === message.author.id) + 1;
 
-      for (const doc of allUsers) {
-        const member = message.guild.members.cache.get(doc.userId);
-        if (member) {
-          top10List.push({ doc, member });
-        }
-        if (top10List.length >= 10) break;
-      }
-
-      const authorDoc = await getUser(message.author.id);
-      const authorRankIdx = allUsers.findIndex(u => u.userId === message.author.id);
-      const authorRank = authorRankIdx !== -1 ? authorRankIdx + 1 : 'Unranked';
-
-      const lbBuffer = await renderLeaderboardCard(top10List, authorDoc, authorRank, message.member);
-      const attachment = new AttachmentBuilder(lbBuffer, { name: 'leaderboard.png' });
-
-      return message.reply({ files: [attachment] });
+      const buffer = await renderBoardCard(mode, rows, { doc: authorDoc, rank });
+      return message.reply({ files: [new AttachmentBuilder(buffer, { name: `${mode}.png` })] });
     }
 
     // ==========================================
     // MODULE: ECONOMY
     // ==========================================
     if (command === 'work') {
-      const user = await getUser(message.author.id);
+      const user = await getUser(gid, message.author.id);
 
       if (user.workAttempts >= 40) {
         if (!user.workResetTime) user.workResetTime = new Date(Date.now() + 86400000);
         await user.save();
         const remSecs = Math.ceil((new Date(user.workResetTime).getTime() - Date.now()) / 1000);
-        return message.reply(`🛑 **Shift Exhaustion!** You completed all **40 shifts**! Recharges in **${formatDuration(remSecs)}**.`);
+        return message.reply(`🛑 40 shifts done. Even rocks need a break. Back in **${formatDuration(remSecs)}**.`);
       }
 
-      const cd = checkCooldown(`work_${message.author.id}`, 180000);
-      if (cd > 0) return message.reply(`⏳ Take a breather! The crystal mines reopen in **${cd}s**.`);
+      const cd = checkCooldown(`${gid}_work_${message.author.id}`, 180000);
+      if (cd > 0) return message.reply(`⏳ Your pickaxe is filing a complaint. **${cd}s**.`);
 
       const earned = Math.floor(Math.random() * 61) + 20;
       user.balance += earned;
@@ -1640,42 +1170,35 @@ client.on('messageCreate', async message => {
       if (user.workAttempts === 40) {
         user.balance += 500;
         user.workResetTime = new Date(Date.now() + 86400000);
-        extra = `\n🎉 **DAILY SHIFT JACKPOT!** You completed all 40 shifts! Secured a massive bonus of **+500 ${cryCoin}**! (24-hour lockout begins)`;
+        extra = `\n🎉 All 40 shifts! Employee of the day: **+500 ${cryCoin}**. Now go outside.`;
       }
 
       await user.save();
-      return message.reply(`⛏️ You mined through the crystal caverns and harvested **${earned}${cryCoin}**! *(Shift ${user.workAttempts}/40)*${extra}`);
+      return message.reply(pick(`⛏️ You hit a rock. It had **${earned}** ${cryCoin}. Don't ask.`, `⛏️ Honest work. Weird. **+${earned}** ${cryCoin}.`, `⛏️ The boss paid you **${earned}** ${cryCoin} to look busy.`) + ` (Shift ${user.workAttempts}/40)${extra}`);
     }
 
     if (command === 'bal' || command === 'balance') {
-      const cd = checkCooldown(`bal_${message.author.id}`, 60000);
-      if (cd > 0 && !isVip) return message.reply(`⏳ Wait **${cd}s**.`);
+      const cd = checkCooldown(`${gid}_bal_${message.author.id}`, 60000);
+      if (cd > 0 && !isVip) return message.reply(`⏳ Easy, speedrunner. **${cd}s** left.`);
 
       const target = message.mentions.users.first() || message.author;
-      const user = await getUser(target.id);
+      const user = await getUser(gid, target.id);
 
-      const balEmbed = new EmbedBuilder()
-        .setTitle('✧ CRYSTAL PURSE ✧')
-        .setColor('#2d0c45')
+      const balEmbed = panel(`💰 ${target.username}'s Wallet`, `**${user.balance.toLocaleString()}** ${cryCoin}`)
+        .setColor('#f5c451')
         .setThumbnail(target.displayAvatarURL({ dynamic: true }))
-        .setDescription(
-          `**Holder:** <@${target.id}>\n` +
-          `━━━━━━━━━━━━━━━━━━━━━━━\n` +
-          `💎 **Balance:** \`${user.balance.toLocaleString()}\` ${cryCoin}\n` +
-          `━━━━━━━━━━━━━━━━━━━━━━━`
-        )
-        .setFooter({ text: 'Liquid Astral Crystals' });
+        .setFooter({ text: user.balance >= 100000 ? 'Rich. Share maybe?' : user.balance >= 1000 ? 'Not rich. Not broke. Suspicious.' : 'Thoughts and prayers.' });
 
       return message.reply({ embeds: [balEmbed] });
     }
 
     if (command === 'daily') {
-      const user = await getUser(message.author.id);
+      const user = await getUser(gid, message.author.id);
       if (user.dailyLastClaimed) {
         const diff = Date.now() - new Date(user.dailyLastClaimed).getTime();
         if (diff < 86400000) {
           const rem = Math.ceil((86400000 - diff) / 1000);
-          return message.reply(`⏳ You already received your astral grant! Return in **${formatDuration(rem)}**.`);
+          return message.reply(`⏳ You already got your pocket money. Back in **${formatDuration(rem)}**.`);
         }
       }
 
@@ -1684,32 +1207,32 @@ client.on('messageCreate', async message => {
       await addExperience(user, 25, message);
       await user.save();
 
-      return message.reply(`🎁 **ASTRAL ALLOWANCE!** The cosmos gifted you **667 ${cryCoin}**!`);
+      return message.reply(`🎁 Pocket money: **667 ${cryCoin}**. Spend it badly.`);
     }
 
     if (command === 'pay' || command === 'send') {
-      const cd = checkCooldown(`pay_${message.author.id}`, 60000);
-      if (cd > 0 && !isVip) return message.reply(`⏳ Transfer frequency restricted. Wait **${cd}s**.`);
+      const cd = checkCooldown(`${gid}_pay_${message.author.id}`, 60000);
+      if (cd > 0 && !isVip) return message.reply(`⏳ Your wallet needs a breather. **${cd}s**.`);
 
       const target = message.mentions.users.first();
       const amt = parseInt(args[1], 10);
 
       if (!target || target.bot || target.id === message.author.id) {
-        return message.reply(`⚠️ Correct usage: \`cry!${command} @user <amount>\``);
+        return message.reply(`It goes: \`cry!${command} @user <amount>\``);
       }
-      if (isNaN(amt) || amt <= 0) return message.reply("⚠️ Specify a valid positive crystal amount.");
+      if (isNaN(amt) || amt <= 0) return message.reply('Send a real number. Above zero, genius.');
 
-      const sender = await getUser(message.author.id);
-      if (sender.balance < amt) return message.reply(`❌ Insufficient funds! Current Balance: **${sender.balance}${cryCoin}**`);
+      const sender = await getUser(gid, message.author.id);
+      if (sender.balance < amt) return message.reply(`You have **${sender.balance}** ${cryCoin}. Generous heart, empty pockets.`);
 
-      const receiver = await getUser(target.id);
+      const receiver = await getUser(gid, target.id);
       sender.balance -= amt;
       receiver.balance += amt;
 
       await sender.save();
       await receiver.save();
 
-      return message.reply(`✨ Transferred **${amt.toLocaleString()}${cryCoin}** to <@${target.id}>!`);
+      return message.reply(`💸 **${amt.toLocaleString()}** ${cryCoin} sent to <@${target.id}>. Hope they are worth it.`);
     }
 
     // ==========================================
@@ -1718,41 +1241,11 @@ client.on('messageCreate', async message => {
     if (command === 'shop') {
       let page = 1;
       const renderShop = (p) => {
-        const embed = new EmbedBuilder().setColor('#1a0826');
-        if (p === 1) {
-          embed.setTitle('✧ THE CELESTIAL BAZAAR • MENTAL STORE (1/3) ✧')
-            .setDescription(
-              `🏷️ **Unemployed Badge** — \`FREE\` (ID: \`unemployed_badge\`)\n*Proof that you do absolutely nothing all day.*\n\n` +
-              `🧦 **Left Sock** — \`69\` ${cryCoin} (ID: \`left_sock\`)\n*Where did the right one go? Nobody knows.*\n\n` +
-              `🥔 **Potato** — \`2,300\` ${cryCoin} (ID: \`potato\`)\n*Can survive nuclear fallout and runs basic bots.*\n\n` +
-              `🧻 **Toilet Paper** — \`8,888\` ${cryCoin} (ID: \`toilet_paper\`)\n*Peak pandemic luxury flex.*\n\n` +
-              `🧙‍♂️ **Wizard Hat** — \`12,000\` ${cryCoin} (ID: \`wizard_hat\`)\n*+5 Intelligence, -10 social skills.*`
-            );
-        } else if (p === 2) {
-          embed.setTitle('✧ THE CELESTIAL BAZAAR • BOTANICAL NURSERY (2/3) ✧')
-            .setDescription(
-              `🧪 **Cocopeat (Fertiliser)** — \`800\` ${cryCoin} (ID: \`cocopeat\`)\n*Advances your plant by 2 stages instantly.*\n\n` +
-              `🚿 **Watering Can** — \`1,500\` ${cryCoin} (ID: \`watering_can\`)\n*Starlight vessel required for plant hydration.*\n\n` +
-              `**🌱 Geode Seeds:**\n` +
-              `• **Rose Seed** — \`500\` ${cryCoin} (ID: \`rose_seed\`)\n` +
-              `• **Lavender Seed** — \`600\` ${cryCoin} (ID: \`lavender_seed\`)\n` +
-              `• **Sunflower Seed** — \`700\` ${cryCoin} (ID: \`sunflower_seed\`)\n` +
-              `• **Moonflower Seed** — \`800\` ${cryCoin} (ID: \`moonflower_seed\`)\n` +
-              `• **Orchid Seed** — \`900\` ${cryCoin} (ID: \`orchid_seed\`)\n` +
-              `• **Lotus Seed** — \`950\` ${cryCoin} (ID: \`lotus_seed\`)\n` +
-              `• **Crystal Geode Seed** — \`1,000\` ${cryCoin} (ID: \`crystal_geode_seed\`)`
-            );
-        } else {
-          embed.setTitle('✧ THE CELESTIAL BAZAAR • JEWELLERY ATELIER (3/3) ✧')
-            .setDescription(
-              `💍 **Normal Ring** — \`5,000\` ${cryCoin} (ID: \`normal_ring\`)\n*Required to propose via cry!propose.*\n\n` +
-              `👑 **Wedding Ring** — \`10,000\` ${cryCoin} (ID: \`wedding_ring\`)\n*Required to bind souls via cry!marry.*\n\n` +
-              `🎖️ **Crystal Badge** — \`30,000\` ${cryCoin} (ID: \`crystal_badge\`)\n*A gleaming sigil of crystal affluence.*\n\n` +
-              `🌌 **Celestial Crystal** — \`150,000\` ${cryCoin} (ID: \`celestial_crystal\`)\n*A fragment of primordial astral energy.*`
-            );
-        }
-        embed.setFooter({ text: `Page ${p} of 3 • Use cry!buy <id> [qty] to purchase` });
-        return embed;
+        const groups = [['Items', ['mental']], ['Garden', ['nursery', 'seeds']], ['Jewellery', ['jewellery']]];
+        const [name, cats] = groups[p - 1];
+        const lines = Object.values(MARKET_ITEMS).filter(it => cats.includes(it.category))
+          .map(it => `**${it.name}**  ${it.price ? it.price.toLocaleString() : 'Free'} ${cryCoin}\n\`${it.id}\`${it.desc ? `  ${it.desc}` : ''}`).join('\n');
+        return panel(`Shop: ${name}`, lines).setFooter({ text: `Page ${p}/3 | cry!buy <id> [amount]` });
       };
 
       const btnRow = new ActionRowBuilder().addComponents(
@@ -1764,7 +1257,7 @@ client.on('messageCreate', async message => {
       const collector = msg.createMessageComponentCollector({ componentType: ComponentType.Button, time: 60000 });
 
       collector.on('collect', async i => {
-        if (i.user.id !== message.author.id) return i.reply({ content: "Run cry!shop to browse yourself!", ephemeral: true });
+        if (i.user.id !== message.author.id) return i.reply({ content: 'Get your own window. Type cry!shop.', ephemeral: true });
         if (i.customId === 'shop_prev') page = page > 1 ? page - 1 : 3;
         else page = page < 3 ? page + 1 : 1;
         await i.update({ embeds: [renderShop(page)], components: [btnRow] });
@@ -1782,14 +1275,14 @@ client.on('messageCreate', async message => {
       const qty = parseInt(args[1], 10) || 1;
       const item = MARKET_ITEMS[itemId];
 
-      if (!item) return message.reply("⚠️ Unknown item! Check `cry!shop` for valid item IDs.");
-      if (qty <= 0) return message.reply("⚠️ Specify a valid quantity.");
+      if (!item) return message.reply('That item does not exist. Peek at `cry!shop`.');
+      if (qty <= 0) return message.reply('How many? A real number, please.');
 
       const totalCost = item.price * qty;
-      const user = await getUser(message.author.id);
+      const user = await getUser(gid, message.author.id);
 
       if (user.balance < totalCost && !isVip) {
-        return message.reply(`❌ You need **${totalCost.toLocaleString()}${cryCoin}** to purchase this!`);
+        return message.reply(`You need **${totalCost.toLocaleString()}** ${cryCoin}. Window shopping is free though.`);
       }
 
       if (!isVip) user.balance -= totalCost;
@@ -1797,7 +1290,7 @@ client.on('messageCreate', async message => {
       user.inventory.set(itemId, currentQty + qty);
 
       await user.save();
-      return message.reply(`✨ Purchased **${qty}x${item.name}** for **${totalCost.toLocaleString()}${cryCoin}**!`);
+      return message.reply(`🛍️ **${qty}x ${item.name}** bagged for **${totalCost.toLocaleString()}** ${cryCoin}. No regrets allowed.`);
     }
 
     if (command === 'sell') {
@@ -1805,13 +1298,13 @@ client.on('messageCreate', async message => {
       const qty = parseInt(args[1], 10) || 1;
       const item = MARKET_ITEMS[itemId];
 
-      if (!item) return message.reply("⚠️ Unknown item! Check `cry!inv` for your items.");
-      if (qty <= 0) return message.reply("⚠️ Specify a valid quantity.");
+      if (!item) return message.reply('Never heard of it. Check `cry!inv`.');
+      if (qty <= 0) return message.reply('How many? A real number, please.');
 
-      const user = await getUser(message.author.id);
+      const user = await getUser(gid, message.author.id);
       const currentQty = user.inventory.get(itemId) || 0;
 
-      if (currentQty < qty) return message.reply(`❌ You only own **${currentQty}x${item.name}**!`);
+      if (currentQty < qty) return message.reply(`You only have **${currentQty}x ${item.name}**. Nice try.`);
 
       const refund = item.sell * qty;
       user.balance += refund;
@@ -1819,21 +1312,21 @@ client.on('messageCreate', async message => {
       else user.inventory.set(itemId, currentQty - qty);
 
       await user.save();
-      return message.reply(`💰 Sold **${qty}x${item.name}** for **${refund.toLocaleString()}${cryCoin}** (50% value)!`);
+      return message.reply(`💰 Sold **${qty}x ${item.name}** for **${refund.toLocaleString()}** ${cryCoin}. Half price. It's a tough market.`);
     }
 
     if (command === 'inv' || command === 'inventory') {
-      const user = await getUser(message.author.id);
+      const user = await getUser(gid, message.author.id);
       let desc = '';
 
       if (isVip) {
-        desc = "**👑 VIP Vault:** All items unlocked & verified across all realms.\n\n";
+        desc = "**👑 VIP vault:** you own everything. Show off.\n\n";
         for (const it of Object.values(MARKET_ITEMS)) {
           desc += `• **${it.name}** \`[${it.id}]\` — 999x\n`;
         }
       } else {
         if (!user.inventory || user.inventory.size === 0) {
-          desc = "*Your backpack is currently empty. Visit `cry!shop` to purchase items!*";
+          desc = "Just air and crumbs. Try `cry!shop`.";
         } else {
           for (const [key, amount] of user.inventory.entries()) {
             const it = MARKET_ITEMS[key];
@@ -1844,11 +1337,11 @@ client.on('messageCreate', async message => {
         }
       }
 
-      const invEmbed = new EmbedBuilder()
-        .setTitle(`✧ CRYSTAL BACKPACK: ${message.author.username} ✧`)
-        .setColor('#2d0c45')
+      const invEmbed = new Card()
+        .setTitle(`🎒 ${message.author.username}'s Bag`)
+        .setColor(ACCENT)
         .setDescription(desc)
-        .setFooter({ text: "Use cry!sell <id> [qty] to sell items for 50% crystals" });
+        .setFooter({ text: 'cry!sell gives half back. Hoard wisely.' });
 
       return message.reply({ embeds: [invEmbed] });
     }
@@ -1862,14 +1355,14 @@ client.on('messageCreate', async message => {
         const pageRoles = ROLE_CATALOG.slice(start, start + 5);
 
         const lines = pageRoles.map(r => {
-          return `<@&${r.roleId}> • \`${r.price.toLocaleString()}\` ${cryCoin}\n*ID:* \`${r.id}\` • *${r.desc}*`;
+          return `**${r.name}**  ${r.price.toLocaleString()} ${cryCoin}\n\`${r.id}\`  ${r.desc}`;
         }).join('\n\n');
 
-        return new EmbedBuilder()
-          .setTitle(`✧ THE CRYSTAL ATRIUM • WARDROBE (${p}/${totalPages}) ✧`)
-          .setColor('#f72585')
+        return new Card()
+          .setTitle(`👗 Wardrobe (${p}/${totalPages})`)
+          .setColor(ACCENT)
           .setDescription(lines)
-          .setFooter({ text: `Page ${p} of${totalPages} • Use cry!buyrole <id> to unlock and equip` });
+          .setFooter({ text: 'cry!buyrole <id> | New title, same you' });
       };
 
       const row = new ActionRowBuilder().addComponents(
@@ -1881,7 +1374,7 @@ client.on('messageCreate', async message => {
       const collector = rMsg.createMessageComponentCollector({ componentType: ComponentType.Button, time: 60000 });
 
       collector.on('collect', async i => {
-        if (i.user.id !== message.author.id) return i.reply({ content: "Open your own roleshop with cry!roleshop", ephemeral: true });
+        if (i.user.id !== message.author.id) return i.reply({ content: 'Open your own closet with cry!roleshop.', ephemeral: true });
         if (i.customId === 'rshop_prev') rPage = rPage > 1 ? rPage - 1 : totalPages;
         else rPage = rPage < totalPages ? rPage + 1 : 1;
         await i.update({ embeds: [renderRoles(rPage)], components: [row] });
@@ -1898,15 +1391,15 @@ client.on('messageCreate', async message => {
       const rId = (args[0] || '').toLowerCase();
       const roleItem = ROLE_CATALOG.find(r => r.id === rId);
 
-      if (!roleItem) return message.reply("⚠️ Role ID not found! Check `cry!roleshop`.");
+      if (!roleItem) return message.reply('No such title. Check `cry!roleshop`.');
 
-      const user = await getUser(message.author.id);
+      const user = await getUser(gid, message.author.id);
       if (user.rolesOwned.includes(roleItem.name) && !isVip) {
-        return message.reply(`❌ You already own the **${roleItem.name}** title!`);
+        return message.reply(`You already own **${roleItem.name}**. Twice won't make you more of it.`);
       }
 
       if (user.balance < roleItem.price && !isVip) {
-        return message.reply(`❌ You need **${roleItem.price.toLocaleString()}${cryCoin}** to unlock this role!`);
+        return message.reply(`**${roleItem.price.toLocaleString()}** ${cryCoin} needed. Fashion is pain.`);
       }
 
       if (!isVip) user.balance -= roleItem.price;
@@ -1921,21 +1414,21 @@ client.on('messageCreate', async message => {
       }
 
       await user.save();
-      return message.reply(`✨ Successfully unlocked and equipped the **${roleItem.name}** title!`);
+      return message.reply(`✨ You are now officially **${roleItem.name}**. It suits you, sadly.`);
     }
 
     if (command === 'equip') {
       const query = args.join(' ').toLowerCase().trim();
-      if (!query) return message.reply("⚠️ Specify a valid role: `cry!equip <id or name>`");
+      if (!query) return message.reply('Which one? `cry!equip <id or name>`');
 
       const roleItem = ROLE_CATALOG.find(r => r.id.toLowerCase() === query || r.name.toLowerCase() === query);
-      if (!roleItem) return message.reply("⚠️ Role not found in catalogue! Check `cry!roleshop`.");
+      if (!roleItem) return message.reply('Not in the catalogue. Check `cry!roleshop`.');
 
-      const user = await getUser(message.author.id);
+      const user = await getUser(gid, message.author.id);
       const ownsRole = user.rolesOwned.some(r => r.toLowerCase() === roleItem.name.toLowerCase()) || isVip;
 
       if (!ownsRole) {
-        return message.reply(`❌ You do not own the **${roleItem.name}** title! Buy it in \`cry!roleshop\`.`);
+        return message.reply(`You don't own **${roleItem.name}** yet. It's in \`cry!roleshop\`.`);
       }
 
       try {
@@ -1957,11 +1450,11 @@ client.on('messageCreate', async message => {
       }
 
       await user.save();
-      return message.reply(`✨ Equipped **${roleItem.name}** as your active profile title${roleNotice}`);
+      return message.reply(`✨ Wearing **${roleItem.name}** now${roleNotice}`);
     }
 
     if (command === 'unequip') {
-      const user = await getUser(message.author.id);
+      const user = await getUser(gid, message.author.id);
       user.equippedRole = 'Default Prism';
 
       try {
@@ -1970,18 +1463,18 @@ client.on('messageCreate', async message => {
       } catch {}
 
       await user.save();
-      return message.reply("✨ Unequipped your active title and removed server vanity roles! Reset to Default Prism.");
+      return message.reply('Titles off. Back to plain old Default Prism.');
     }
 
     if (command === 'myroles') {
-      const user = await getUser(message.author.id);
+      const user = await getUser(gid, message.author.id);
       const list = user.rolesOwned.map(r => `• **${r}**`).join('\n') || '• Default Prism';
 
-      const myRolesEmbed = new EmbedBuilder()
-        .setTitle(`✧ WARDROBE VAULT: ${message.author.username} ✧`)
-        .setColor('#f72585')
+      const myRolesEmbed = new Card()
+        .setTitle(`👗 ${message.author.username}'s Closet`)
+        .setColor(ACCENT)
         .setDescription(list)
-        .setFooter({ text: "Use cry!equip <id> to switch active titles" });
+        .setFooter({ text: 'cry!equip <id> | Outfit change' });
 
       return message.reply({ embeds: [myRolesEmbed] });
     }
@@ -1990,21 +1483,21 @@ client.on('messageCreate', async message => {
     // MODULE: BOTANICAL NURSERY
     // ==========================================
     if (command === 'sow') {
-      const user = await getUser(message.author.id);
+      const user = await getUser(gid, message.author.id);
       if (user.activePlant) {
-        return message.reply("❌ You already have an active seedling growing! Check `cry!plants`.");
+        return message.reply('One plant at a time, plant parent. See `cry!plants`.');
       }
 
       const seedId = (args[0] || '').toLowerCase();
       const seedItem = MARKET_ITEMS[seedId];
 
       if (!seedItem || seedItem.category !== 'seeds') {
-        return message.reply("⚠️ Specify a valid seed from your inventory: `cry!sow <seed_id>` (e.g., `cry!sow moonflower_seed`)");
+        return message.reply('Which seed? Try `cry!sow moonflower_seed`.');
       }
 
       const count = user.inventory.get(seedId) || 0;
       if (count < 1 && !isVip) {
-        return message.reply(`❌ You don't have any **${seedItem.name}**! Buy one from \`cry!shop\`.`);
+        return message.reply(`No **${seedItem.name}** in your bag. Visit \`cry!shop\`.`);
       }
 
       if (!isVip) {
@@ -2024,22 +1517,22 @@ client.on('messageCreate', async message => {
 
       await user.save();
       const factList = BOTANICAL_FACTS[seedItem.plantName] || ["Crystals resonate with botanical life."];
-      return message.reply(`🌱 Planted a **${seedItem.plantName}** in your sanctuary!\n\n📜 **Botanical Insight:**\n*"${factList[0]}"*`);
+      return message.reply(`🌱 **${seedItem.plantName}** planted. Please don't kill it.\n\n📜 ${factList[0]}`);
     }
 
     if (command === 'water') {
-      const user = await getUser(message.author.id);
-      if (!user.activePlant) return message.reply("🥀 You don't have any plants growing! Use `cry!sow <seed_id>`.");
+      const user = await getUser(gid, message.author.id);
+      if (!user.activePlant) return message.reply('🥀 Just dirt here. Try `cry!sow <seed_id>`.');
 
-      const cd = checkCooldown(`water_${message.author.id}`, 86400000);
-      if (cd > 0) return message.reply(`⏳ Your plant is fully hydrated! Next watering in **${formatDuration(cd)}**.`);
+      const cd = checkCooldown(`${gid}_water_${message.author.id}`, 86400000);
+      if (cd > 0) return message.reply(`⏳ It's a plant, not a fish. Water again in **${formatDuration(cd)}**.`);
 
       if (user.activePlant.lastWatered) {
         const daysPassed = Math.floor((Date.now() - new Date(user.activePlant.lastWatered).getTime()) / (1000 * 60 * 60 * 24));
         if (daysPassed > 3) {
           user.activePlant = null;
           await user.save();
-          return message.reply("💀 **Tragedy!** You neglected your plant for more than 3 days. It wilted into dust.");
+          return message.reply('💀 Over 3 days without water. It has left us. Moment of silence.');
         } else if (daysPassed > 1) {
           user.activePlant.stage = Math.max(1, user.activePlant.stage - (daysPassed - 1));
         }
@@ -2055,16 +1548,16 @@ client.on('messageCreate', async message => {
       await addExperience(user, 20, message);
       await user.save();
 
-      return message.reply(`💧 You watered your **${user.activePlant.plantName}**! Growth reached **Stage ${user.activePlant.stage}/5**!\n\n📜 **Botanical Discovery:**\n*"${fact}"*`);
+      return message.reply(`💧 **${user.activePlant.plantName}** says thanks. **Stage ${user.activePlant.stage}/5**.\n\n📜 ${fact}`);
     }
 
     if (command === 'fertilise' || command === 'fertilize') {
-      const user = await getUser(message.author.id);
-      if (!user.activePlant) return message.reply("🥀 You don't have an active plant!");
-      if (user.activePlant.fertilised) return message.reply("⚠️ This plant has already received fertiliser! (1 use per plant)");
+      const user = await getUser(gid, message.author.id);
+      if (!user.activePlant) return message.reply('Fertilise what? The air?');
+      if (user.activePlant.fertilised) return message.reply('Already fed. It is full.');
 
       const count = user.inventory.get('cocopeat') || 0;
-      if (count < 1 && !isVip) return message.reply("❌ You need **Cocopeat** to fertilise! Buy it in `cry!shop`.");
+      if (count < 1 && !isVip) return message.reply('No **Cocopeat**. It is in `cry!shop`.');
 
       if (!isVip) {
         if (count === 1) user.inventory.delete('cocopeat');
@@ -2075,25 +1568,35 @@ client.on('messageCreate', async message => {
       user.activePlant.stage = Math.min(5, user.activePlant.stage + 2);
       await user.save();
 
-      return message.reply(`🧪 Applied Cocopeat! Your **${user.activePlant.plantName}** rapidly surged to **Stage ${user.activePlant.stage}/5**!`);
+      return message.reply(`🧪 Plant steroids (legal). **${user.activePlant.plantName}** is now **Stage ${user.activePlant.stage}/5**.`);
     }
 
     if (command === 'harvest') {
-      const user = await getUser(message.author.id);
-      if (!user.activePlant) return message.reply("🥀 You don't have any plants growing!");
+      const user = await getUser(gid, message.author.id);
+      if (!user.activePlant) return message.reply('Harvesting imaginary plants? Sow one first.');
       if (user.activePlant.stage < 5) {
-        return message.reply(`🌿 Your **${user.activePlant.plantName}** is only at **Stage ${user.activePlant.stage}/5**. It must reach Stage 5 to harvest!`);
+        return message.reply(`🌿 Patience. **${user.activePlant.plantName}** is only **Stage ${user.activePlant.stage}/5**.`);
       }
 
       const pName = user.activePlant.plantName;
       const facts = BOTANICAL_FACTS[pName] || ["Botanical magic."];
-      const correctFact = facts[Math.floor(Math.random() * facts.length)];
+      const FALSE_FACTS = {
+        Rose: 'Wild roses naturally have exactly twelve petals.',
+        Lavender: 'Lavender belongs to the cactus family.',
+        Sunflower: 'A sunflower head is one single giant flower.',
+        Moonflower: 'Moonflowers open only under the midday sun.',
+        Orchid: 'Orchid seeds are among the largest seeds on Earth.',
+        Lotus: 'Lotus seeds stop being able to sprout after one week.',
+        'Crystal Geode': 'Geodes are grown from seeds by tree roots.'
+      };
+      const answer = Math.random() < 0.5;
+      const correctFact = answer ? facts[Math.floor(Math.random() * facts.length)] : FALSE_FACTS[pName];
 
-      const qEmbed = new EmbedBuilder()
-        .setTitle(`✧ HARVEST QUIZ: ${pName.toUpperCase()} ✧`)
-        .setColor('#2ec4b6')
-        .setDescription(`To harvest your blooming **${pName}**, prove your botanical mastery!\n\n**Is the following fact TRUE or FALSE regarding this plant?**\n\n> *"${correctFact}"*`)
-        .setFooter({ text: "Respond using the buttons below within 20 seconds!" });
+      const qEmbed = new Card()
+        .setTitle(`🌾 Pop Quiz: ${pName}`)
+        .setColor(ACCENT)
+        .setDescription(`Earn your harvest. **True or false?**\n\n> ${correctFact}`)
+        .setFooter({ text: '20 seconds. No googling, we can tell.' });
 
       const row = new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId('quiz_true').setLabel('TRUE').setStyle(ButtonStyle.Success),
@@ -2104,23 +1607,27 @@ client.on('messageCreate', async message => {
       const collector = qMsg.createMessageComponentCollector({ componentType: ComponentType.Button, time: 20000 });
 
       collector.on('collect', async i => {
-        if (i.user.id !== message.author.id) return i.reply({ content: "This harvest quiz is not for you!", ephemeral: true });
+        if (i.user.id !== message.author.id) return i.reply({ content: 'Not your exam. Eyes on your own plant.', ephemeral: true });
 
         row.components.forEach(b => b.setDisabled(true));
         await qMsg.edit({ components: [row] });
 
-        if (i.customId === 'quiz_true') {
+        collector.stop('user');
+        const fresh = await getUser(gid, message.author.id);
+        if (!fresh.activePlant || fresh.activePlant.stage < 5) return i.reply('This plant was already harvested.');
+
+        if ((i.customId === 'quiz_true') === answer) {
           const reward = 1200;
-          user.balance += reward;
-          user.harvestedPlants.push(pName);
-          user.activePlant = null;
-          await addExperience(user, 50, message);
-          await user.save();
-          return i.reply(`🎉 **HARVEST TRIUMPH!** Correct! You harvested your **${pName}** and reaped **+${reward}${cryCoin}**!`);
+          fresh.balance += reward;
+          fresh.harvestedPlants.push(pName);
+          fresh.activePlant = null;
+          await addExperience(fresh, 50, message);
+          await fresh.save();
+          return i.reply(`🎉 Big brain! **${pName}** harvested, **+${reward}** ${cryCoin}.`);
         } else {
-          user.activePlant.stage = Math.max(1, user.activePlant.stage - 2);
-          await user.save();
-          return i.reply(`❌ **INCORRECT!** The plant suffered botanical shock and decayed down to **Stage ${user.activePlant.stage}/5**!`);
+          fresh.activePlant.stage = Math.max(1, fresh.activePlant.stage - 2);
+          await fresh.save();
+          return i.reply(`❌ Wrong. The plant heard you and shrank to **Stage ${fresh.activePlant.stage}/5**.`);
         }
       });
 
@@ -2134,7 +1641,7 @@ client.on('messageCreate', async message => {
     }
 
     if (command === 'plants') {
-      const user = await getUser(message.author.id);
+      const user = await getUser(gid, message.author.id);
       const plantsBuffer = await renderPlantsCard(user, message.author.username);
       const attachment = new AttachmentBuilder(plantsBuffer, { name: 'botanical_sanctuary.png' });
 
@@ -2149,24 +1656,24 @@ client.on('messageCreate', async message => {
       const wager = parseInt(args[1], 10) || 0;
 
       if (!opponent || opponent.bot || opponent.id === message.author.id) {
-        return message.reply("⚠️ Challenge an opponent: `cry!chessduel @user <wager>`");
+        return message.reply('Pick a victim: `cry!chessduel @user <wager>`');
       }
-      if (wager < 0) return message.reply("⚠️ Wager cannot be negative.");
+      if (wager < 0) return message.reply('Negative money? Cute.');
 
-      const cd = checkCooldown(`chess_${message.author.id}`, 180000);
-      if (cd > 0 && !isVip) return message.reply(`⏳ Grandmaster duel cooling down. Wait **${cd}s**.`);
+      const cd = checkCooldown(`${gid}_chess_${message.author.id}`, 180000);
+      if (cd > 0 && !isVip) return message.reply(`⏳ The board is still being set. **${cd}s**.`);
 
-      const p1 = await getUser(message.author.id);
-      const p2 = await getUser(opponent.id);
+      const p1 = await getUser(gid, message.author.id);
+      const p2 = await getUser(gid, opponent.id);
 
-      if (p1.balance < wager) return message.reply(`❌ You don't have enough crystals for a wager of **${wager}${cryCoin}**!`);
-      if (p2.balance < wager) return message.reply(`❌ <@${opponent.id}> doesn't have enough crystals!`);
+      if (p1.balance < wager) return message.reply(`You can't afford a **${wager}** ${cryCoin} wager. Humble yourself.`);
+      if (p2.balance < wager) return message.reply(`<@${opponent.id}> is too broke for this.`);
 
-      const duelEmbed = new EmbedBuilder()
-        .setTitle('♟️ GRANDMASTER\'S TACTICAL DUEL')
-        .setColor('#2d0c45')
-        .setDescription(`<@${message.author.id}> challenged <@${opponent.id}> to a tactical chess match!\n**Pot:** **${wager * 2}${cryCoin}**\n\nChoose your playstyle by clicking a button below!`)
-        .setFooter({ text: "All-Out Attack beats Squeeze | Defense beats Attack | Squeeze beats Defense" });
+      const duelEmbed = new Card()
+        .setTitle('♟️ Chess Duel')
+        .setColor(ACCENT)
+        .setDescription(`<@${message.author.id}> vs <@${opponent.id}>\nPot: **${wager * 2}** ${cryCoin}\n\nPick a strategy. Pretend you know chess.`)
+        .setFooter({ text: 'Attack beats Squeeze, Squeeze beats Defense, Defense beats Attack' });
 
       const row = new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId('chess_attack').setLabel('⚔ All-Out Attack').setStyle(ButtonStyle.Danger),
@@ -2181,15 +1688,15 @@ client.on('messageCreate', async message => {
 
       collector.on('collect', async i => {
         if (i.user.id !== message.author.id && i.user.id !== opponent.id) {
-          return i.reply({ content: "You are not part of this duel!", ephemeral: true });
+          return i.reply({ content: 'Spectators stay quiet.', ephemeral: true });
         }
         if (choices.has(i.user.id)) {
-          return i.reply({ content: "You already locked in your strategy!", ephemeral: true });
+          return i.reply({ content: 'No take-backs.', ephemeral: true });
         }
 
         const picked = i.customId.replace('chess_', '');
         choices.set(i.user.id, picked);
-        await i.reply({ content: `✅ Strategy chosen: **${picked.toUpperCase()}**`, ephemeral: true });
+        await i.reply({ content: `Locked in: **${picked.toUpperCase()}**. Bold.`, ephemeral: true });
 
         if (choices.size === 2) collector.stop('resolved');
       });
@@ -2199,7 +1706,7 @@ client.on('messageCreate', async message => {
         await duelMsg.edit({ components: [row] });
 
         if (reason !== 'resolved') {
-          return message.channel.send("⌛ **Duel Expired!** One of the players failed to choose. Wagers refunded.");
+          return message.channel.send('⌛ Someone froze. Duel cancelled, no crystals lost.');
         }
 
         const c1 = choices.get(message.author.id);
@@ -2209,7 +1716,7 @@ client.on('messageCreate', async message => {
         let story = "";
 
         if (c1 === c2) {
-          story = `Both players chose **${c1.toUpperCase()}**! A rapid blitz scramble led to a threefold repetition draw! Wagers returned.`;
+          story = `Both picked **${c1.toUpperCase()}**. Great minds, or the same empty one. Draw.`;
         } else if (
           (c1 === 'attack' && c2 === 'squeeze') ||
           (c1 === 'defense' && c2 === 'attack') ||
@@ -2226,20 +1733,23 @@ client.on('messageCreate', async message => {
           if (c2 === 'squeeze') story = `<@${opponent.id}> completely dominated the center squares, taking the victory effortlessly!`;
         }
 
+        const [f1, f2] = [await getUser(gid, message.author.id), await getUser(gid, opponent.id)];
+        if (f1.balance < wager || f2.balance < wager) return message.channel.send('Match cancelled: someone no longer has the wager.');
+
         if (winner && wager > 0) {
-          const wUser = await getUser(winner.id);
-          const lUser = await getUser(winner.id === message.author.id ? opponent.id : message.author.id);
+          const wUser = await getUser(gid, winner.id);
+          const lUser = await getUser(gid, winner.id === message.author.id ? opponent.id : message.author.id);
           wUser.balance += wager;
           lUser.balance -= wager;
           await wUser.save();
           await lUser.save();
         }
 
-        const resEmbed = new EmbedBuilder()
-          .setTitle('♟️ MATCH RESOLUTION')
-          .setColor('#7209b7')
-          .setDescription(`${story}\n\n🏆 **Winner:** ${winner ? `<@${winner.id}> (+${wager * 2} ${cryCoin})` : '**DRAW**'}`)
-          .setFooter({ text: "CrystalBot Grandmaster Circuit" });
+        const resEmbed = new Card()
+          .setTitle('♟️ Final Score')
+          .setColor(ACCENT)
+          .setDescription(`${story}\n\n🏆 **Winner:** ${winner ? `<@${winner.id}> (+${wager} ${cryCoin})` : '**DRAW**'}`)
+          .setFooter({ text: 'Magnus is not worried' });
 
         return message.channel.send({ embeds: [resEmbed] });
       });
@@ -2249,51 +1759,12 @@ client.on('messageCreate', async message => {
     if (command === 'imposterlearn') {
       let page = 1;
       const getLearnEmbed = (p) => {
-        const embed = new EmbedBuilder().setColor('#2d0c45');
-        if (p === 1) {
-          embed.setTitle('✧ MANSION IMPOSTER: GAMEPLAY & PHASES (1/3) ✧')
-            .setDescription(
-              "**Objective:** Innocents must uncover and banish the hidden Phantom before the mansion falls completely into darkness.\n\n" +
-              "**1. Expedition Lobby:**\n" +
-              "• Trigger with `cry!imposter`. Needs **at least 3 explorers** to begin.\n\n" +
-              "**2. Night Phase (30 seconds):**\n" +
-              "• Night falls and the mansion goes dark.\n" +
-              "• Players with secret roles receive private DM action buttons (Kill, Protect, or Inspect).\n\n" +
-              "**3. Morning Dawn & Roll Call:**\n" +
-              "• The bot announces night casualties or shields along with an updated list of **Survivors** and **Fallen Guests**.\n\n" +
-              "**4. Council & Banishment:**\n" +
-              "• **60s Debate Phase:** Discuss clues in chat.\n" +
-              "• **30s Secret Voting Phase:** Vote via interactive buttons to banish a suspect! Majority vote eliminates them."
-            );
-        } else if (p === 2) {
-          embed.setTitle('✧ MANSION IMPOSTER: SECRET ROLES (2/3) ✧')
-            .setDescription(
-              "🗡️ **The Phantom (The Imposter):**\n" +
-              "• *Objective:* Eliminate players until parity with survivors is reached.\n" +
-              "• *Night Action:* Receives DM buttons each night to secretly choose a victim to assassinate.\n\n" +
-              "🔮 **The Oracle (The Detective):**\n" +
-              "• *Objective:* Identify the Phantom and guide the innocents.\n" +
-              "• *Night Action:* Inspects one player per night. The bot whispers back whether their aura is pure or dark resonance.\n\n" +
-              "🛡️ **The Guardian (The Bodyguard):**\n" +
-              "• *Objective:* Keep guests alive.\n" +
-              "• *Night Action:* Wards one player each night. If the Phantom attacks them, the murder is blocked!\n" +
-              "• *Restriction:* Cannot shield the same guest on consecutive nights.\n\n" +
-              "🕯️ **The Explorer (The Innocent):**\n" +
-              "• *Objective:* Survive, analyze behavioral clues, debate, and vote out the Phantom."
-            );
-        } else {
-          embed.setTitle('✧ MANSION IMPOSTER: REWARDS & RULES (3/3) ✧')
-            .setDescription(
-              "**🏆 Victory Conditions & Rewards:**\n" +
-              "• **Innocents Win:** Banishing the Phantom awards all surviving innocents, the Oracle, and the Guardian **+200 crystals** each!\n" +
-              "• **Phantom Wins:** Reducing survivors down to 1 (or parity) awards the Phantom the grand pot of **+500 crystals**!\n\n" +
-              "**⚠️ Important Rules:**\n" +
-              "• **Keep DMs Open:** The bot must be able to DM you your secret night action buttons!\n" +
-              "• **Tied Votes:** If votes tie or time expires without a majority, nobody is banished and night falls immediately."
-            );
-        }
-        embed.setFooter({ text: `Page ${p} of 3 • Use buttons below to navigate` });
-        return embed;
+        const pages = [
+          ['🏰 How to Play', '**1.** `cry!imposter`, then 3+ people join\n**2.** Night: special roles act in DMs (30s)\n**3.** Morning: see who is gone\n**4.** Debate 60s, then vote'],
+          ['🎭 Roles', '🗡️ **Phantom** removes one player a night\n🔮 **Oracle** checks one player a night\n🛡️ **Guardian** protects one player, never the same twice in a row\n🕯️ **Explorer** talks, suspects, votes'],
+          ['🏆 Winning', '**Innocents:** vote out the Phantom, **+200** each\n**Phantom:** survive to the final two, **+500**\n\nTied vote means nobody leaves. Keep your DMs open.']
+        ];
+        return panel(pages[p - 1][0], pages[p - 1][1]).setFooter({ text: `Page ${p}/3 | Trust no one` });
       };
 
       const row = new ActionRowBuilder().addComponents(
@@ -2305,7 +1776,7 @@ client.on('messageCreate', async message => {
       const collector = lMsg.createMessageComponentCollector({ componentType: ComponentType.Button, time: 60000 });
 
       collector.on('collect', async i => {
-        if (i.user.id !== message.author.id) return i.reply({ content: "Open your own guide with cry!imposterlearn", ephemeral: true });
+        if (i.user.id !== message.author.id) return i.reply({ content: 'Get your own rulebook: cry!imposterlearn', ephemeral: true });
         if (i.customId === 'imp_prev') page = page > 1 ? page - 1 : 3;
         else page = page < 3 ? page + 1 : 1;
         await i.update({ embeds: [getLearnEmbed(page)], components: [row] });
@@ -2319,16 +1790,17 @@ client.on('messageCreate', async message => {
     }
 
     if (command === 'imposter') {
-      const cd = checkCooldown('imposter_global', 600000);
-      if (cd > 0 && !isVip) return message.reply(`⏳ Mansion corridors are sealed under investigation! Server Cooldown: **${formatDuration(cd)}**.`);
+      const toRows = buttons => Array.from({ length: Math.ceil(buttons.length / 5) }, (_, n) => new ActionRowBuilder().addComponents(buttons.slice(n * 5, n * 5 + 5)));
+      const cd = checkCooldown(`${gid}_imposter_global`, 600000);
+      if (cd > 0 && !isVip) return message.reply(`⏳ The mansion is being mopped. **${formatDuration(cd)}**.`);
 
-      if (activeGames.has(message.channel.id)) return message.reply("⚠️ An expedition is already underway in this channel!");
+      if (activeGames.has(message.channel.id)) return message.reply('A game is already running here. Wait your turn.');
 
-      const lobbyEmbed = new EmbedBuilder()
-        .setTitle('🏰 MANSION IMPOSTER — EXPEDITION REGISTRATION')
-        .setColor('#2d0c45')
-        .setDescription("A malevolent presence stalks the crystal corridors.\nRequires **at least 3 players** to begin.\n\nClick **Join Expedition** below!")
-        .setFooter({ text: "Registration closes in 25 seconds." });
+      const lobbyEmbed = new Card()
+        .setTitle('🏰 Mansion Imposter')
+        .setColor(ACCENT)
+        .setDescription('Someone in this mansion is lying. Probably your best friend.\nNeeds **3 players**. Join below.')
+        .setFooter({ text: '25 seconds. Cowards may leave.' });
 
       const joinBtn = new ButtonBuilder().setCustomId('join_imposter').setLabel('Join Expedition').setStyle(ButtonStyle.Primary).setEmoji('🚪');
       const row = new ActionRowBuilder().addComponents(joinBtn);
@@ -2339,7 +1811,8 @@ client.on('messageCreate', async message => {
       const lobbyCollector = lobbyMsg.createMessageComponentCollector({ componentType: ComponentType.Button, time: 25000 });
 
       lobbyCollector.on('collect', async i => {
-        if (players.has(i.user.id)) return i.reply({ content: "You are already registered!", ephemeral: true });
+        if (players.size >= 25) return i.reply({ content: 'The lobby is full.', ephemeral: true });
+        if (players.has(i.user.id)) return i.reply({ content: 'You are in. Calm down.', ephemeral: true });
         players.add(i.user.id);
         await i.reply({ content: `✅ Registered! (${players.size} players in lobby)`, ephemeral: true });
       });
@@ -2349,7 +1822,7 @@ client.on('messageCreate', async message => {
         await lobbyMsg.edit({ components: [row] });
 
         if (players.size < 3) {
-          return message.channel.send("❌ Not enough explorers entered the corridor. Minimum 3 required.");
+          return message.channel.send('Fewer than 3 players. The imposter got bored and left.');
         }
 
         activeGames.set(message.channel.id, true);
@@ -2403,15 +1876,15 @@ client.on('messageCreate', async message => {
           } catch {}
         }
 
-        message.channel.send(`🕯️ **The heavy gates lock shut! Roles have been dispatched to your private DMs.** (${playerArray.length} explorers entered)`);
+        message.channel.send(`🕯️ Doors locked. Check your DMs, **${playerArray.length}** suspects.`);
 
         const renderRollCall = (day) => {
           const aliveLines = living.map(id => `• <@${id}>`).join('\n') || '*None*';
           const deadLines = dead.map(d => `• ~~<@${d.id}>~~ *(${d.reason})*`).join('\n') || '*None yet*';
 
-          return new EmbedBuilder()
-            .setTitle(`✧ MANSION STATUS • DAY ${day} ✧`)
-            .setColor('#1a0826')
+          return new Card()
+            .setTitle(`🕯️ Day ${day}`)
+            .setColor(ACCENT)
             .addFields(
               { name: `🕯️ Survivors Standing (${living.length})`, value: aliveLines, inline: true },
               { name: `💀 Fallen Guests (${dead.length})`, value: deadLines, inline: true }
@@ -2420,9 +1893,9 @@ client.on('messageCreate', async message => {
 
         async function runRound() {
           if (!living.includes(phantomId)) {
-            message.channel.send("🎉 **JUSTICE RESTORED!** The Phantom has been banished from the mansion!\n**INNOCENTS WIN!**");
+            message.channel.send('🎉 Caught! The Phantom is out. **Innocents win.**');
             for (const sid of living) {
-              const survivor = await getUser(sid);
+              const survivor = await getUser(gid, sid);
               survivor.balance += 200;
               await survivor.save();
             }
@@ -2432,8 +1905,8 @@ client.on('messageCreate', async message => {
           }
 
           if (living.length <= 2) {
-            message.channel.send("💀 **THE MANSION HAS FALLEN!** The Phantom overwhelmed the survivors in the darkness!\n**PHANTOM WINS!**");
-            const killer = await getUser(phantomId);
+            message.channel.send('💀 You trusted the wrong person. **Phantom wins.**');
+            const killer = await getUser(gid, phantomId);
             killer.balance += 500;
             await killer.save();
             message.channel.send(`👑 <@${phantomId}> was the Phantom and escaped with **+500 ${cryCoin}**!`);
@@ -2441,7 +1914,7 @@ client.on('messageCreate', async message => {
             return;
           }
 
-          message.channel.send(`🌑 **NIGHT ${dayCount}: Pitch darkness engulfs the corridors...** Special roles, check your DMs! (30 seconds)`);
+          message.channel.send(`🌑 **Night ${dayCount}.** Lights out. Special roles, check DMs. (30s)`);
 
           let targetKillId = null;
           let targetProtectId = null;
@@ -2452,8 +1925,8 @@ client.on('messageCreate', async message => {
               const mem = message.guild.members.cache.get(id);
               return new ButtonBuilder().setCustomId(`kill_${id}`).setLabel(mem ? mem.displayName.slice(0, 20) : 'Explorer').setStyle(ButtonStyle.Danger);
             });
-            const kRow = new ActionRowBuilder().addComponents(killButtons.slice(0, 5));
-            const kMsg = await pMember.send({ content: "🗡️ **Choose your strike target for tonight:**", components: [kRow] });
+            const kRow = toRows(killButtons);
+            const kMsg = await pMember.send({ content: "🗡️ **Choose your strike target for tonight:**", components: kRow });
             const kCollector = kMsg.createMessageComponentCollector({ componentType: ComponentType.Button, time: 25000 });
             kCollector.on('collect', async ki => {
               targetKillId = ki.customId.replace('kill_', '');
@@ -2469,8 +1942,8 @@ client.on('messageCreate', async message => {
                 const mem = message.guild.members.cache.get(id);
                 return new ButtonBuilder().setCustomId(`ward_${id}`).setLabel(mem ? mem.displayName.slice(0, 20) : 'Guest').setStyle(ButtonStyle.Primary);
               });
-              const gRow = new ActionRowBuilder().addComponents(protectButtons.slice(0, 5));
-              const gMsg = await gMember.send({ content: "🛡️ **Choose someone to shield tonight:**", components: [gRow] });
+              const gRow = toRows(protectButtons);
+              const gMsg = await gMember.send({ content: "🛡️ **Choose someone to shield tonight:**", components: gRow });
               const gCollector = gMsg.createMessageComponentCollector({ componentType: ComponentType.Button, time: 25000 });
               gCollector.on('collect', async gi => {
                 targetProtectId = gi.customId.replace('ward_', '');
@@ -2488,8 +1961,8 @@ client.on('messageCreate', async message => {
                 const mem = message.guild.members.cache.get(id);
                 return new ButtonBuilder().setCustomId(`inspect_${id}`).setLabel(mem ? mem.displayName.slice(0, 20) : 'Guest').setStyle(ButtonStyle.Secondary);
               });
-              const oRow = new ActionRowBuilder().addComponents(inspectButtons.slice(0, 5));
-              const oMsg = await oMember.send({ content: "🔮 **Choose a guest's aura to inspect:**", components: [oRow] });
+              const oRow = toRows(inspectButtons);
+              const oMsg = await oMember.send({ content: "🔮 **Choose a guest's aura to inspect:**", components: oRow });
               const oCollector = oMsg.createMessageComponentCollector({ componentType: ComponentType.Button, time: 25000 });
               oCollector.on('collect', async oi => {
                 const inspectTarget = oi.customId.replace('inspect_', '');
@@ -2511,9 +1984,9 @@ client.on('messageCreate', async message => {
             } else if (targetKillId) {
               living = living.filter(id => id !== targetKillId);
               dead.push({ id: targetKillId, reason: `Eliminated Night ${dayCount}` });
-              morningMessage = `🚨 **A CHILLING SCREAM RESONATES!** <@${targetKillId}> was discovered lifeless in the courtyard!`;
+              morningMessage = `🚨 <@${targetKillId}> did not make it to breakfast.`;
             } else {
-              morningMessage = "🕊️ **An eerie quiet.** The shadows crept through the halls, but no one was harmed.";
+              morningMessage = '🕊️ A quiet night. Suspiciously quiet.';
             }
 
             message.channel.send(`🌅 **MORNING BREAKS (DAY ${dayCount})**\n${morningMessage}`);
@@ -2523,7 +1996,7 @@ client.on('messageCreate', async message => {
               return runRound();
             }
 
-            message.channel.send("🗣️ **Emergency Council initiated!** You have **60 seconds** to debate clues before voting opens!");
+            message.channel.send('🗣️ Group meeting. **60 seconds** to accuse each other.');
 
             setTimeout(async () => {
               const voteButtons = living.map(pid => {
@@ -2534,25 +2007,25 @@ client.on('messageCreate', async message => {
                   .setStyle(ButtonStyle.Danger);
               });
 
-              const vRow = new ActionRowBuilder().addComponents(voteButtons.slice(0, 5));
+              const vRow = toRows(voteButtons);
               const voteMsg = await message.channel.send({
-                content: "⚖️ **Discussion closed! Cast your vote for banishment:**",
-                components: [vRow]
+                content: '⚖️ Debate over. Vote someone out.',
+                components: vRow
               });
 
               const votes = new Map();
               const vCollector = voteMsg.createMessageComponentCollector({ componentType: ComponentType.Button, time: 25000 });
 
               vCollector.on('collect', async vi => {
-                if (!living.includes(vi.user.id)) return vi.reply({ content: "Dead guests cannot vote.", ephemeral: true });
+                if (!living.includes(vi.user.id)) return vi.reply({ content: 'Ghosts do not vote.', ephemeral: true });
                 const votedFor = vi.customId.replace('vote_', '');
                 votes.set(vi.user.id, votedFor);
                 await vi.reply({ content: "Vote cast secretly.", ephemeral: true });
               });
 
               vCollector.on('end', async () => {
-                vRow.components.forEach(b => b.setDisabled(true));
-                await voteMsg.edit({ components: [vRow] });
+                vRow.forEach(r => r.components.forEach(b => b.setDisabled(true)));
+                await voteMsg.edit({ components: vRow });
 
                 const voteTally = {};
                 for (const [, targetId] of votes) voteTally[targetId] = (voteTally[targetId] || 0) + 1;
@@ -2566,13 +2039,13 @@ client.on('messageCreate', async message => {
                   }
                 }
 
-                if (!exiledId || highest <= 1) {
-                  message.channel.send("⚖️ The council was divided. Nobody received a decisive majority. No one was banished!");
+                if (!exiledId || highest <= 1 || Object.values(voteTally).filter(c => c === highest).length > 1) {
+                  message.channel.send('⚖️ No majority. Nobody leaves, everybody is annoyed.');
                 } else {
                   living = living.filter(id => id !== exiledId);
                   const exiledRole = roles.get(exiledId);
                   dead.push({ id: exiledId, reason: `Banished Day ${dayCount} (${exiledRole})` });
-                  message.channel.send(`🪟 <@${exiledId}> was exiled through the stained-glass gates! Their true role was: **${exiledRole.toUpperCase()}**!`);
+                  message.channel.send(`🪟 <@${exiledId}> got thrown out. They were: **${exiledRole.toUpperCase()}**.`);
                 }
 
                 dayCount++;
@@ -2588,17 +2061,17 @@ client.on('messageCreate', async message => {
     }
 
     if (command === 'beg') {
-      const user = await getUser(message.author.id);
+      const user = await getUser(gid, message.author.id);
 
       if (user.begAttempts >= 20) {
         if (!user.begResetTime) user.begResetTime = new Date(Date.now() + 86400000);
         await user.save();
         const remSecs = Math.ceil((new Date(user.begResetTime).getTime() - Date.now()) / 1000);
-        return message.reply(`🛑 **Begging Quota Met!** You completed all **20 attempts**! Recharges in **${formatDuration(remSecs)}**.`);
+        return message.reply(`🛑 20 begs. Have some dignity until **${formatDuration(remSecs)}** passes.`);
       }
 
-      const cd = checkCooldown(`beg_${message.author.id}`, 180000);
-      if (cd > 0) return message.reply(`⏳ People are avoiding you. Wait **${cd}s**.`);
+      const cd = checkCooldown(`${gid}_beg_${message.author.id}`, 180000);
+      if (cd > 0) return message.reply(`⏳ People are crossing the road to avoid you. **${cd}s**.`);
 
       const roll = Math.floor(Math.random() * 68);
       user.begAttempts += 1;
@@ -2611,7 +2084,7 @@ client.on('messageCreate', async message => {
           "A traveler told you to 'invest in your mindset' and gave zero crystals."
         ];
         await user.save();
-        return message.reply(`💀 **Tough Luck!** ${trollQuotes[Math.floor(Math.random() * trollQuotes.length)]}\n*(Earned: **0 ${cryCoin}** \vert{} Attempt${user.begAttempts}/20)*`);
+        return message.reply(`💀 ${trollQuotes[Math.floor(Math.random() * trollQuotes.length)]} (${user.begAttempts}/20)`);
       }
 
       user.balance += roll;
@@ -2619,21 +2092,21 @@ client.on('messageCreate', async message => {
       await user.save();
 
       if (roll >= 60) {
-        return message.reply(`🗣️ **What in the Skibidi Ohio?!** A crypto-bard tossed you **${roll}${cryCoin}** for reciting pure brainrot! *(Attempt ${user.begAttempts}/20)*`);
+        return message.reply(`🗣️ Someone paid **${roll}** ${cryCoin} to hear that brainrot again. (${user.begAttempts}/20)`);
       }
 
-      return message.reply(`🤲 A kind passerby tossed **${roll}${cryCoin}** into your hands! *(Attempt ${user.begAttempts}/20)*`);
+      return message.reply(pick(`🤲 A stranger paid you **${roll}** ${cryCoin} to stop.`, `🤲 **${roll}** ${cryCoin}. Pity works.`) + ` (${user.begAttempts}/20)`);
     }
 
     if (command === 'slots') {
       const bet = parseInt(args[0], 10);
-      if (isNaN(bet) || bet <= 0) return message.reply("⚠️ Specify a valid bet: `cry!slots <bet>`");
+      if (isNaN(bet) || bet <= 0) return message.reply('How much are we losing? `cry!slots <bet>`');
 
-      const cd = checkCooldown(`slots_${message.author.id}`, 180000);
-      if (cd > 0 && !isVip) return message.reply(`⏳ The reels are hot! Wait **${cd}s**.`);
+      const cd = checkCooldown(`${gid}_slots_${message.author.id}`, 180000);
+      if (cd > 0 && !isVip) return message.reply(`⏳ The machine is crying. **${cd}s**.`);
 
-      const user = await getUser(message.author.id);
-      if (user.balance < bet) return message.reply("❌ Insufficient crystals for this bet!");
+      const user = await getUser(gid, message.author.id);
+      if (user.balance < bet) return message.reply('Your wallet said no.');
 
       const symbols = ['💎', '🌸', '🔮', '🌙', '🍒'];
       const s1 = symbols[Math.floor(Math.random() * symbols.length)];
@@ -2641,14 +2114,14 @@ client.on('messageCreate', async message => {
       const s3 = symbols[Math.floor(Math.random() * symbols.length)];
 
       let winAmt = 0;
-      let title = "💀 No Luck!";
+      let title = 'House Wins';
 
       if (s1 === s2 && s2 === s3) {
         winAmt = bet * 5;
-        title = "🎉 TRIPLE JACKPOT!";
+        title = 'JACKPOT!';
       } else if (s1 === s2 || s2 === s3 || s1 === s3) {
-        winAmt = Math.floor(bet * 1.5);
-        title = "✨ Matching Resonance!";
+        winAmt = Math.floor(bet * 0.5);
+        title = 'Close Enough';
       } else {
         winAmt = -bet;
       }
@@ -2656,11 +2129,11 @@ client.on('messageCreate', async message => {
       user.balance += winAmt;
       await user.save();
 
-      const slotsEmbed = new EmbedBuilder()
-        .setTitle(`🎰 CRYSTAL SLOTS • ${title}`)
-        .setColor('#f72585')
-        .setDescription(`[ ${s1} \vert{}${s2} | ${s3} ]\n\n${winAmt > 0 ? `You won **+${winAmt.toLocaleString()}** ${cryCoin}!` : `You lost **-${bet.toLocaleString()}** ${cryCoin}.`}`)
-        .setFooter({ text: `Current Balance: ${user.balance.toLocaleString()} crystals` });
+      const slotsEmbed = new Card()
+        .setTitle(`🎰 ${title}`)
+        .setColor(ACCENT)
+        .setDescription(`[ ${s1} | ${s2} | ${s3} ]\n\n` + (winAmt > 0 ? `**+${winAmt.toLocaleString()}** ${cryCoin}. Quit while ahead.` : `**-${bet.toLocaleString()}** ${cryCoin}. Donation received.`))
+        .setFooter({ text: `Wallet: ${user.balance.toLocaleString()} crystals` });
 
       return message.reply({ embeds: [slotsEmbed] });
     }
@@ -2670,21 +2143,21 @@ client.on('messageCreate', async message => {
       const choice = (args[1] || '').toLowerCase();
 
       if (isNaN(bet) || bet <= 0 || !['rock', 'paper', 'scissors', 'r', 'p', 's'].includes(choice)) {
-        return message.reply("⚠️ Usage: `cry!rps <bet> <rock/paper/scissors>`");
+        return message.reply('Try `cry!rps <bet> <rock/paper/scissors>`');
       }
 
-      const cd = checkCooldown(`rps_${message.author.id}`, 180000);
-      if (cd > 0 && !isVip) return message.reply(`⏳ Wait **${cd}s**.`);
+      const cd = checkCooldown(`${gid}_rps_${message.author.id}`, 180000);
+      if (cd > 0 && !isVip) return message.reply(`⏳ Easy, speedrunner. **${cd}s** left.`);
 
-      const user = await getUser(message.author.id);
-      if (user.balance < bet) return message.reply("❌ Insufficient crystals!");
+      const user = await getUser(gid, message.author.id);
+      if (user.balance < bet) return message.reply('Your wallet said no.');
 
       const botOptions = ['rock', 'paper', 'scissors'];
       const botChoice = botOptions[Math.floor(Math.random() * botOptions.length)];
       const playerChoice = choice.startsWith('r') ? 'rock' : choice.startsWith('p') ? 'paper' : 'scissors';
 
       if (playerChoice === botChoice) {
-        return message.reply(`⚖️ Both chose **${playerChoice}**! It's a draw. Bet refunded.`);
+        return message.reply(`⚖️ Both **${playerChoice}**. Copycat. Bet refunded.`);
       }
 
       const won = (playerChoice === 'rock' && botChoice === 'scissors') ||
@@ -2694,20 +2167,20 @@ client.on('messageCreate', async message => {
       if (won) {
         user.balance += bet;
         await user.save();
-        return message.reply(`🎉 You chose **${playerChoice}** and beat my **${botChoice}**! Won **+${bet.toLocaleString()}${cryCoin}**!`);
+        return message.reply(`🎉 Your **${playerChoice}** beat my **${botChoice}**. **+${bet.toLocaleString()}** ${cryCoin}. I let you.`);
       } else {
         user.balance -= bet;
         await user.save();
-        return message.reply(`💀 I chose **${botChoice}** and beat your **${playerChoice}**! Lost **-${bet.toLocaleString()}${cryCoin}**.`);
+        return message.reply(`💀 My **${botChoice}** beat your **${playerChoice}**. **-${bet.toLocaleString()}** ${cryCoin}. Skill issue.`);
       }
     }
 
     if (command === 'trivia') {
-      const cd = checkCooldown(`trivia_${message.author.id}`, 60000);
-      if (cd > 0) return message.reply(`⏳ Give your brain a break! Wait **${cd}s**.`);
+      const cd = checkCooldown(`${gid}_trivia_${message.author.id}`, 60000);
+      if (cd > 0) return message.reply(`⏳ Your one brain cell is resting. **${cd}s**.`);
 
       const selected = TRIVIA_QUESTIONS[Math.floor(Math.random() * TRIVIA_QUESTIONS.length)];
-      await message.reply(`🧠 **CELESTIAL TRIVIA:**\n${selected.q}\n*(Type your answer in chat within 15 seconds!)*`);
+      await message.reply(`🧠 **Quick, nerds:** ${selected.q}\n(15 seconds)`);
 
       const filter = m => !m.author.bot;
       const collector = message.channel.createMessageCollector({ filter, time: 15000 });
@@ -2719,23 +2192,23 @@ client.on('messageCreate', async message => {
 
       collector.on('collect', async m => {
         const userMsg = m.content.toLowerCase().trim();
-        const isCorrect = acceptedAnswers.some(ans => userMsg.includes(ans));
+        const isCorrect = acceptedAnswers.some(ans => new RegExp(`(^|[^a-z0-9])${ans}($|[^a-z0-9])`).test(userMsg));
 
         if (isCorrect) {
           answered = true;
           collector.stop();
-          const winner = await getUser(m.author.id);
+          const winner = await getUser(gid, m.author.id);
           winner.balance += 50;
           await addExperience(winner, 20, message);
           await winner.save();
-          return m.reply(`🎉 **CORRECT!** You attuned with the answer first and earned **+50 ${cryCoin}**!`);
+          return m.reply(`🎉 Correct, show-off. **+50 ${cryCoin}**.`);
         }
       });
 
       collector.on('end', () => {
         if (!answered) {
           const displayAnswer = Array.isArray(selected.a) ? selected.a.join(' / ') : selected.a;
-          message.channel.send(`⏰ **Time is up!** The correct answer was **${displayAnswer}**.`);
+          message.channel.send(`⏰ Silence. Embarrassing. It was **${displayAnswer}**.`);
         }
       });
       return;
@@ -2747,18 +2220,18 @@ client.on('messageCreate', async message => {
     if (command === 'propose') {
       const target = message.mentions.users.first();
       if (!target || target.bot || target.id === message.author.id) {
-        return message.reply("Tag someone to propose to: `cry!propose @user`");
+        return message.reply('Propose to whom? The air? `cry!propose @user`');
       }
 
-      const user = await getUser(message.author.id);
+      const user = await getUser(gid, message.author.id);
       const ringCount = user.inventory.get('normal_ring') || 0;
       if (ringCount < 1 && !isVip) {
-        return message.reply("💍 You need a **Normal Ring** in your inventory to propose! Buy one in `cry!shop`.");
+        return message.reply('No ring, no romance. Get a **Normal Ring** in `cry!shop`.');
       }
 
-      const spouse = await getUser(target.id);
-      if (user.datingPartnerId) return message.reply("💖 You are already dating someone! Break up first if you wish to date someone else.");
-      if (spouse.datingPartnerId) return message.reply(`💖 <@${target.id}> is already in a relationship!`);
+      const spouse = await getUser(gid, target.id);
+      if (user.datingPartnerId) return message.reply('You are taken. `cry!breakup` first, drama later.');
+      if (spouse.datingPartnerId) return message.reply(`<@${target.id}> is taken. Move along.`);
 
       const pRow = new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId('accept_prop').setLabel('Accept').setStyle(ButtonStyle.Success).setEmoji('💖'),
@@ -2766,14 +2239,14 @@ client.on('messageCreate', async message => {
       );
 
       const pMsg = await message.channel.send({
-        content: `💖 <@${target.id}>, <@${message.author.id}> has asked you to be their celestial partner! Do you accept?`,
+        content: `💖 <@${target.id}>, <@${message.author.id}> wants to date you. Think carefully.`,
         components: [pRow]
       });
 
       const collector = pMsg.createMessageComponentCollector({ componentType: ComponentType.Button, time: 30000 });
 
       collector.on('collect', async i => {
-        if (i.user.id !== target.id) return i.reply({ content: "This proposal is not for you!", ephemeral: true });
+        if (i.user.id !== target.id) return i.reply({ content: 'Not your moment.', ephemeral: true });
 
         pRow.components.forEach(b => b.setDisabled(true));
         await pMsg.edit({ components: [pRow] });
@@ -2790,29 +2263,40 @@ client.on('messageCreate', async message => {
 
           await user.save();
           await spouse.save();
-          return i.reply(`💞 **CELESTIAL HARMONY!** <@${message.author.id}> and <@${target.id}> are now officially dating!`);
+          return i.reply(`💞 <@${message.author.id}> and <@${target.id}> are dating. The server will be unbearable.`);
         } else {
-          return i.reply(`🥀 <@${target.id}> declined the proposal.`);
+          return i.reply(`🥀 <@${target.id}> said no. We all saw that.`);
         }
       });
       return;
     }
 
+    if (command === 'breakup') {
+      const user = await getUser(gid, message.author.id);
+      if (!user.datingPartnerId) return message.reply('Break up with who?');
+      const exId = user.datingPartnerId;
+      const ex = await getUser(gid, exId);
+      user.datingPartnerId = null; user.datingDate = null;
+      ex.datingPartnerId = null; ex.datingDate = null;
+      await user.save(); await ex.save();
+      return message.reply(`💔 You and <@${exId}> are done. Ice cream is on you.`);
+    }
+
     if (command === 'marry') {
       const target = message.mentions.users.first();
       if (!target || target.bot || target.id === message.author.id) {
-        return message.reply("Tag someone to marry: `cry!marry @user`");
+        return message.reply('Marry whom? `cry!marry @user`');
       }
 
-      const user = await getUser(message.author.id);
+      const user = await getUser(gid, message.author.id);
       const ringCount = user.inventory.get('wedding_ring') || 0;
       if (ringCount < 1 && !isVip) {
-        return message.reply("👑 You need a **Wedding Ring** in your inventory to marry! Buy one in `cry!shop`.");
+        return message.reply('You need a **Wedding Ring** from `cry!shop`.');
       }
 
-      const spouse = await getUser(target.id);
-      if (user.spouseId) return message.reply("💍 You are already married! Use `cry!divorce` first.");
-      if (spouse.spouseId) return message.reply(`💍 <@${target.id}> is already married!`);
+      const spouse = await getUser(gid, target.id);
+      if (user.spouseId) return message.reply('You are married. Loyalty, please. (`cry!divorce`)');
+      if (spouse.spouseId) return message.reply(`<@${target.id}> is married. Behave.`);
 
       const mRow = new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId('accept_marry').setLabel('Say I Do').setStyle(ButtonStyle.Success).setEmoji('💒'),
@@ -2820,14 +2304,14 @@ client.on('messageCreate', async message => {
       );
 
       const mMsg = await message.channel.send({
-        content: `💒 <@${target.id}>, <@${message.author.id}> has dropped to one knee with a **Wedding Ring**! Will you bind your souls?`,
+        content: `💒 <@${target.id}>, <@${message.author.id}> is on one knee with a ring. Say something.`,
         components: [mRow]
       });
 
       const collector = mMsg.createMessageComponentCollector({ componentType: ComponentType.Button, time: 30000 });
 
       collector.on('collect', async i => {
-        if (i.user.id !== target.id) return i.reply({ content: "This wedding proposal is not for you!", ephemeral: true });
+        if (i.user.id !== target.id) return i.reply({ content: 'Sit down, guest.', ephemeral: true });
 
         mRow.components.forEach(b => b.setDisabled(true));
         await mMsg.edit({ components: [mRow] });
@@ -2844,20 +2328,20 @@ client.on('messageCreate', async message => {
 
           await user.save();
           await spouse.save();
-          return i.reply(`💒 **SACRED MATRIMONY!** <@${message.author.id}> and <@${target.id}> are now officially married under the crystal stars!`);
+          return i.reply(`💒 <@${message.author.id}> and <@${target.id}> are married. No refunds.`);
         } else {
-          return i.reply(`🥀 <@${target.id}> declined the wedding.`);
+          return i.reply(`🥀 <@${target.id}> ran from the altar.`);
         }
       });
       return;
     }
 
     if (command === 'divorce') {
-      const user = await getUser(message.author.id);
-      if (!user.spouseId) return message.reply("❌ You are not married to anyone.");
+      const user = await getUser(gid, message.author.id);
+      if (!user.spouseId) return message.reply('Divorce who? You are very single.');
 
       const exId = user.spouseId;
-      const exSpouse = await getUser(exId);
+      const exSpouse = await getUser(gid, exId);
 
       user.spouseId = null;
       user.marriageDate = null;
@@ -2867,17 +2351,17 @@ client.on('messageCreate', async message => {
       await user.save();
       await exSpouse.save();
 
-      return message.reply(`💔 <@${message.author.id}> threw the wedding ring into a dumpster and filed for divorce! <@${exId}> you are officially single!`);
+      return message.reply(`💔 <@${message.author.id}> threw the ring in a dumpster. <@${exId}>, you're free.`);
     }
 
     if (command === 'love') {
-      const user = await getUser(message.author.id);
-      if (!user.spouseId) return message.reply("🥀 You can only send lovies to your married spouse! Use `cry!marry` first.");
+      const user = await getUser(gid, message.author.id);
+      if (!user.spouseId) return message.reply('Lovies need a spouse. `cry!marry` first.');
 
-      const cd = checkCooldown(`love_${message.author.id}`, 86400000);
-      if (cd > 0) return message.reply(`⏳ You already sent lovies today! Return in **${formatDuration(cd)}**.`);
+      const cd = checkCooldown(`${gid}_love_${message.author.id}`, 86400000);
+      if (cd > 0) return message.reply(`⏳ Clingy. Again in **${formatDuration(cd)}**.`);
 
-      const spouse = await getUser(user.spouseId);
+      const spouse = await getUser(gid, user.spouseId);
       user.loviesCount += 1;
       spouse.loviesCount += 1;
       user.lastLoveDate = new Date();
@@ -2885,23 +2369,18 @@ client.on('messageCreate', async message => {
       await user.save();
       await spouse.save();
 
-      return message.reply(`💖 <@${message.author.id}> sent warm starlight lovies to <@${user.spouseId}>! Total Lovies: **${user.loviesCount}** ❤️`);
+      return message.reply(`💖 <@${message.author.id}> sent lovies to <@${user.spouseId}>. Total: **${user.loviesCount}**. Gross (cute).`);
     }
 
     if (command === 'partner') {
       const target = message.mentions.users.first() || message.author;
-      const user = await getUser(target.id);
+      const user = await getUser(gid, target.id);
 
-      const pEmbed = new EmbedBuilder()
-        .setTitle(`✧ CELESTIAL AFFINITY CODEX: ${target.username} ✧`)
-        .setColor('#ff70a6')
-        .setDescription(
-          `💖 **Dating Companion (BF/GF):** ${user.datingPartnerId ? `<@${user.datingPartnerId}>` : '*None*'}\n` +
-          `💍 **Sacred Marriage Partner:** ${user.spouseId ? `<@${user.spouseId}>` : '*None*'}\n` +
-          `💞 **Accrued Lovies:** \`${user.loviesCount}\` ❤️\n` +
-          `━━━━━━━━━━━━━━━━━━━━━━━\n` +
-          `*Send daily lovies using cry!love • Marry with cry!marry*`
-        )
+      const pEmbed = new Card()
+        .setTitle(`💞 ${target.username}'s Love Life`)
+        .setColor('#fb7185')
+        .setDescription(`Dating: ${user.datingPartnerId ? `<@${user.datingPartnerId}>` : '**Nobody**'}\nMarried: ${user.spouseId ? `<@${user.spouseId}>` : '**Nobody**'}\nLovies: **${user.loviesCount}**`)
+        .setFooter({ text: 'Your business is now our business' })
         .setThumbnail(target.displayAvatarURL({ dynamic: true }));
 
       return message.reply({ embeds: [pEmbed] });
@@ -2909,8 +2388,8 @@ client.on('messageCreate', async message => {
 
     if (command === 'ship') {
       if (!isVip) {
-        const cd = checkCooldown(`ship_${message.author.id}`, 180000);
-        if (cd > 0) return message.reply(`⏳ Astral resonance cooling down. Wait **${cd}s**.`);
+        const cd = checkCooldown(`${gid}_ship_${message.author.id}`, 180000);
+        if (cd > 0) return message.reply(`⏳ Cupid is reloading. **${cd}s**.`);
       }
 
       const mentions = message.mentions.users;
@@ -2924,11 +2403,11 @@ client.on('messageCreate', async message => {
         user1 = message.author;
         user2 = mentions.first();
       } else {
-        return message.reply("⚠️ Tag someone to calculate resonance with: `cry!ship @user` or `cry!ship @user1 @user2`");
+        return message.reply('Ship who? `cry!ship @user` or `cry!ship @a @b`');
       }
 
       if (user1.id === user2.id) {
-        return message.reply("Self-love is the purest resonance of all! Compatibility: **100%** 💖");
+        return message.reply('Shipping yourself? **100%**. Iconic. 💖');
       }
 
       const resonance = Math.floor(Math.random() * 101);
@@ -2942,31 +2421,31 @@ client.on('messageCreate', async message => {
     // MODULE: SOCIAL INTERACTIONS
     // ==========================================
     const SOCIAL_ACTIONS = {
-      slap: { gif: 'https://media.tenor.com/Ws6Dm1ZW_vMAAAAC/anime-slap.gif', text: (a, t) => `💥 <@${a}> slapped <@${t}> into another dimension!` },
-      bonk: { gif: 'https://media.tenor.com/e5kFh9pZgHIAAAAC/bonk-anime.gif', text: (a, t) => `🔨 <@${a}> bonked <@${t}> on the head!` },
-      poke: { gif: 'https://media.tenor.com/34pM-p1x2-4AAAAC/poke-anime.gif', text: (a, t) => `👉 <@${a}> poked <@${t}> repeatedly!` },
-      punch: { gif: 'https://media.tenor.com/BoYBoopAYekAAAAC/anime-punch.gif', text: (a, t) => `🥊 <@${a}> punched <@${t}> straight in the jaw!` },
-      pinch: { gif: 'https://media.tenor.com/h5vYp9pZgHIAAAAC/anime-pinch.gif', text: (a, t) => `🤏 <@${a}> pinched <@${t}>'s cheek!` },
-      bite: { gif: 'https://media.tenor.com/b9L_YhRzW_gAAAAC/anime-bite.gif', text: (a, t) => `🦷 <@${a}> took a gentle bite out of <@${t}>!` },
-      hug: { gif: 'https://media.tenor.com/7xZlqN0i3lAAAAAC/anime-hug.gif', text: (a, t) => `🫂 <@${a}> wrapped <@${t}> in a warm celestial hug!` },
-      kiss: { gif: 'https://media.tenor.com/F0228X8ToqAAAAAC/anime-kiss.gif', text: (a, t) => `💋 <@${a}> passionately kissed <@${t}>!` },
-      pat: { gif: 'https://media.tenor.com/E6fWJRekLGgAAAAC/anime-pat.gif', text: (a, t) => `✨ <@${a}> gently patted <@${t}> on the head!` },
-      highfive: { gif: 'https://media.tenor.com/1G8jJmF4b8YAAAAC/anime-high-five.gif', text: (a, t) => `🖐️ <@${a}> shared a crisp high-five with <@${t}>!` },
-      dance: { gif: 'https://media.tenor.com/U3eT2B2x1oQAAAAC/anime-dance.gif', text: (a, t) => t ? `💃 <@${a}> danced gracefully with <@${t}>!` : `💃 <@${a}> started dancing under the starlight!` },
-      laugh: { gif: 'https://media.tenor.com/Q2eR4yL2mB8AAAAC/anime-laugh.gif', text: (a, t) => t ? `😂 <@${a}> burst out laughing at <@${t}>!` : `😂 <@${a}> burst into uncontrollable laughter!` },
-      blush: { gif: 'https://media.tenor.com/y2eF9kL2mB8AAAAC/anime-blush.gif', text: (a, t) => t ? `😳 <@${a}> blushed crimson looking at <@${t}>!` : `😳 <@${a}> blushed shyly!` },
-      twerk: { gif: 'https://media.tenor.com/1G8jJmF4b8YAAAAC/anime-dance.gif', text: (a, t) => t ? `🍑 <@${a}> started twerking in front of <@${t}>!` : `🍑 <@${a}> started twerking uncontrollably!` }
+      slap: { gif: 'https://media.tenor.com/Ws6Dm1ZW_vMAAAAC/anime-slap.gif', text: (a, t) => `💥 <@${a}> slapped <@${t}> into next week.` },
+      bonk: { gif: 'https://media.tenor.com/e5kFh9pZgHIAAAAC/bonk-anime.gif', text: (a, t) => `🔨 <@${a}> bonked <@${t}>. Reset complete.` },
+      poke: { gif: 'https://media.tenor.com/34pM-p1x2-4AAAAC/poke-anime.gif', text: (a, t) => `👉 <@${a}> poked <@${t}>. And again. And again.` },
+      punch: { gif: 'https://media.tenor.com/BoYBoopAYekAAAAC/anime-punch.gif', text: (a, t) => `🥊 <@${a}> punched <@${t}>. Violence was the answer today.` },
+      pinch: { gif: 'https://media.tenor.com/h5vYp9pZgHIAAAAC/anime-pinch.gif', text: (a, t) => `🤏 <@${a}> pinched <@${t}>'s cheek like an auntie.` },
+      bite: { gif: 'https://media.tenor.com/b9L_YhRzW_gAAAAC/anime-bite.gif', text: (a, t) => `🦷 <@${a}> bit <@${t}>. Get your shots.` },
+      hug: { gif: 'https://media.tenor.com/7xZlqN0i3lAAAAAC/anime-hug.gif', text: (a, t) => `🫂 <@${a}> hugged <@${t}>. No escape.` },
+      kiss: { gif: 'https://media.tenor.com/F0228X8ToqAAAAAC/anime-kiss.gif', text: (a, t) => `💋 <@${a}> blew a kiss at <@${t}>. The chat looks away.` },
+      pat: { gif: 'https://media.tenor.com/E6fWJRekLGgAAAAC/anime-pat.gif', text: (a, t) => `✨ <@${a}> patted <@${t}>. Good human.` },
+      highfive: { gif: 'https://media.tenor.com/1G8jJmF4b8YAAAAC/anime-high-five.gif', text: (a, t) => `🖐️ <@${a}> high-fived <@${t}>. It actually landed.` },
+      dance: { gif: 'https://media.tenor.com/U3eT2B2x1oQAAAAC/anime-dance.gif', text: (a, t) => t ? `💃 <@${a}> dragged <@${t}> onto the dance floor.` : `💃 <@${a}> is dancing alone. Fearless.` },
+      laugh: { gif: 'https://media.tenor.com/Q2eR4yL2mB8AAAAC/anime-laugh.gif', text: (a, t) => t ? `😂 <@${a}> is laughing at <@${t}>. Not with.` : `😂 <@${a}> lost it.` },
+      blush: { gif: 'https://media.tenor.com/y2eF9kL2mB8AAAAC/anime-blush.gif', text: (a, t) => t ? `😳 <@${a}> blushed at <@${t}>. Noted.` : `😳 <@${a}> went red.` }
     };
 
     if (SOCIAL_ACTIONS[command]) {
-      const cd = checkCooldown(`soc_${message.author.id}`, 60000);
-      if (cd > 0 && !isVip) return message.reply(`⏳ Wait **${cd}s**.`);
+      const cd = checkCooldown(`${gid}_soc_${message.author.id}`, 60000);
+      if (cd > 0 && !isVip) return message.reply(`⏳ Easy, speedrunner. **${cd}s** left.`);
 
       const target = message.mentions.users.first();
       const action = SOCIAL_ACTIONS[command];
+      if (!target && !['dance', 'laugh', 'blush'].includes(command)) return message.reply(`Who? \`cry!${command} @user\``);
 
-      const sEmbed = new EmbedBuilder()
-        .setColor('#f72585')
+      const sEmbed = new Card()
+        .setColor(ACCENT)
         .setDescription(action.text(message.author.id, target ? target.id : null))
         .setImage(action.gif);
 
@@ -2978,8 +2457,8 @@ client.on('messageCreate', async message => {
     // ==========================================
     if (command === 'gay') {
       if (!isVip) {
-        const cd = checkCooldown(`gay_${message.author.id}`, 180000);
-        if (cd > 0) return message.reply(`⏳ Spectrum scanner cooling down. Wait **${cd}s**.`);
+        const cd = checkCooldown(`${gid}_gay_${message.author.id}`, 180000);
+        if (cd > 0) return message.reply(`⏳ Scanner overheated. **${cd}s**.`);
       }
 
       const target = message.mentions.users.first() || message.author;
@@ -2987,25 +2466,25 @@ client.on('messageCreate', async message => {
       const buffer = await renderGauge(target, pct, 'Prism Spectrum', ['#ff0000', '#ffa500', '#ffff00', '#008000', '#0000ff', '#ee82ee']);
       const attach = new AttachmentBuilder(buffer, { name: 'prism.png' });
 
-      let desc = pct >= 85 ? "🌈 **Maximum Rainbow Resonance!** The prism shattered from absolute radiance."
-               : pct >= 50 ? "✨ **Radiant Spectrum.** Immaculate and colorful energy detected."
-               : pct >= 20 ? "💫 **Faint Glint.** A subtle pop anthem plays softly."
-               : "🏹 **Certified Straight Arrow.** Zero prismatic reflection detected.";
+      let desc = pct >= 85 ? '🌈 The scanner exploded. Fabulous.'
+               : pct >= 50 ? '✨ Very colourful. We love it.'
+               : pct >= 20 ? '💫 A little sparkle. We see you.'
+               : '🏹 Straight as a ruler. For now.';
 
-      const embed = new EmbedBuilder()
-        .setTitle('✧ PRISM SPECTRUM SCAN ✧')
-        .setColor('#ff70a6')
+      const embed = new Card()
+        .setTitle('🌈 Gay Meter')
+        .setColor(ACCENT)
         .setDescription(`Target: <@${target.id}>\n**Score:** **${pct}\%**\n${desc}`)
         .setImage('attachment://prism.png')
-        .setFooter({ text: 'Rerolls freely on every scan' });
+        .setFooter({ text: '100% fake science' });
 
       return message.reply({ embeds: [embed], files: [attach] });
     }
 
     if (command === 'lesbian') {
       if (!isVip) {
-        const cd = checkCooldown(`les_${message.author.id}`, 180000);
-        if (cd > 0) return message.reply(`⏳ Sunset meter cooling down. Wait **${cd}s**.`);
+        const cd = checkCooldown(`${gid}_les_${message.author.id}`, 180000);
+        if (cd > 0) return message.reply(`⏳ Meter is buffering. **${cd}s**.`);
       }
 
       const target = message.mentions.users.first() || message.author;
@@ -3013,68 +2492,68 @@ client.on('messageCreate', async message => {
       const buffer = await renderGauge(target, pct, 'Sunset Aura', ['#d62246', '#e06d53', '#f4a261', '#fceade', '#a37081']);
       const attach = new AttachmentBuilder(buffer, { name: 'sunset.png' });
 
-      let desc = pct >= 85 ? "🌅 **Peak Lavender Royalty!** Radiating pure cinematic romance energy."
-               : pct >= 50 ? "☕ **Heavy Cottagecore Resonance.** Iced coffee in hand, flawless vibe."
-               : pct >= 20 ? "🌿 **Subtle Indie Playlist Vibe.** Definite potential detected."
-               : "🌲 **Silent Horizon.** No flannel or floral energy on the radar.";
+      let desc = pct >= 85 ? '🌅 Off the charts. Someone get a flag.'
+               : pct >= 50 ? '☕ Flannel and iced coffee detected.'
+               : pct >= 20 ? '🌿 The playlist is giving hints.'
+               : '🌲 Nothing on the radar.';
 
-      const embed = new EmbedBuilder()
-        .setTitle('✧ SUNSET AURA GAUGE ✧')
-        .setColor('#ff9770')
+      const embed = new Card()
+        .setTitle('🌅 Lesbian Meter')
+        .setColor(ACCENT)
         .setDescription(`Target: <@${target.id}>\n**Score:** **${pct}\%**\n${desc}`)
         .setImage('attachment://sunset.png')
-        .setFooter({ text: 'Rerolls freely on every scan' });
+        .setFooter({ text: '100% fake science' });
 
       return message.reply({ embeds: [embed], files: [attach] });
     }
 
     if (command === 'rate') {
       if (!isVip) {
-        const cd = checkCooldown(`rate_${message.author.id}`, 180000);
-        if (cd > 0) return message.reply(`⏳ Oracle Arbiter cooling down. Wait **${cd}s**.`);
+        const cd = checkCooldown(`${gid}_rate_${message.author.id}`, 180000);
+        if (cd > 0) return message.reply(`⏳ The judge is on a snack break. **${cd}s**.`);
       }
 
       const query = args.join(' ');
-      if (!query) return message.reply("Give the Oracle something to evaluate: `cry!rate <@user/thing>`");
+      if (!query) return message.reply('Rate what? `cry!rate <anything>`');
 
       const targetUser = message.mentions.users.first() || message.author;
       const score = Math.floor(Math.random() * 101);
       const buffer = await renderGauge(targetUser, score, 'Cosmic Rating', ['#4361ee', '#7209b7', '#f72585']);
       const attach = new AttachmentBuilder(buffer, { name: 'rate.png' });
 
-      let verdict = score === 100 ? "👑 **Transcendent Brilliance!** Blinded by sheer perfection."
-                  : score >= 75 ? "✨ **Astral Perfection.** Solid S-tier frequency."
-                  : score >= 40 ? "💎 **Respectable Vibration.** Solid and functional."
-                  : score >= 10 ? "🥀 **Needs Polishing.** Mediocre vibration detected."
-                  : "💀 **Cursed Energy.** The reading shattered the glass. Discard immediately.";
+      let verdict = score === 100 ? '👑 Perfect. Suspicious. Who paid?'
+                  : score >= 75 ? '✨ S tier. Do not let it go to your head.'
+                  : score >= 40 ? '👍 Solid. Like a potato.'
+                  : score >= 10 ? '🥀 Mid. Respectfully.'
+                  : '💀 Delete this. Immediately.';
 
-      const embed = new EmbedBuilder()
-        .setTitle('✧ UNIVERSAL CRYSTAL ORACLE ✧')
-        .setColor('#70d6ff')
+      const embed = new Card()
+        .setTitle('⚖️ The Verdict')
+        .setColor(ACCENT)
         .setDescription(`Subject: **${query}**\n**Rating:** **${score} / 100**\n${verdict}`)
         .setImage('attachment://rate.png')
-        .setFooter({ text: 'CrystalBot Oracle Arbiter' });
+        .setFooter({ text: 'Ratings are final. Cry about it.' });
 
       return message.reply({ embeds: [embed], files: [attach] });
     }
 
     if (command === 'cf' || command === 'coinflip') {
-      const animMsg = await message.channel.send('🪙 *Tossing the crystal coin into the air...* ⚪');
+      const animMsg = await message.channel.send('🪙 Flipping...');
       
       setTimeout(async () => {
-        await animMsg.edit('🪙 *The coin spins gleaming in the light...* 🟡 `[ Heads? ]`').catch(() => {});
+        await animMsg.edit('🪙 Still flipping...').catch(() => {});
       }, 700);
 
       setTimeout(async () => {
-        await animMsg.edit('🪙 *Slowing down mid-air...* ⚪ `[ Tails? ]`').catch(() => {});
+        await animMsg.edit('🪙 Drama...').catch(() => {});
       }, 1400);
 
       setTimeout(async () => {
         const outcome = Math.random() < 0.5 ? 'HEADS' : 'TAILS';
-        const resultEmbed = new EmbedBuilder()
+        const resultEmbed = new Card()
           .setColor(outcome === 'HEADS' ? '#ffd700' : '#c0c0c0')
-          .setTitle('✧ The Coin Has Landed! ✧')
-          .setDescription(`Result: **${outcome}** 🪙`)
+          .setTitle('🪙 It Landed')
+          .setDescription(`**${outcome}**. Argue with gravity.`)
           .setFooter({ text: `Flipped by ${message.author.username}` });
 
         await animMsg.edit({ content: null, embeds: [resultEmbed] }).catch(() => {});
@@ -3083,19 +2562,19 @@ client.on('messageCreate', async message => {
     }
 
     if (command === 'dice' || command === 'roll') {
-      const animMsg = await message.channel.send('🎲 *Shaking the dice in the cup...* ⚅ ⚂');
+      const animMsg = await message.channel.send('🎲 Shaking...');
 
       setTimeout(async () => {
-        await animMsg.edit('🎲 *Rolling across the table...* ⚁ ⚄').catch(() => {});
+        await animMsg.edit('🎲 Rolling...').catch(() => {});
       }, 700);
 
       setTimeout(async () => {
         const roll = Math.floor(Math.random() * 6) + 1;
         const diceEmojis = ['', '⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
-        const resultEmbed = new EmbedBuilder()
-          .setColor('#a8c5a5')
-          .setTitle('✧ The Die Settles! ✧')
-          .setDescription(`You rolled a **[ ${roll} ]**${diceEmojis[roll]}`)
+        const resultEmbed = new Card()
+          .setColor(ACCENT)
+          .setTitle('🎲 The Dice Has Spoken')
+          .setDescription(`You got **${roll}** ${diceEmojis[roll]}`)
           .setFooter({ text: `Rolled by ${message.author.username}` });
 
         await animMsg.edit({ content: null, embeds: [resultEmbed] }).catch(() => {});
@@ -3104,53 +2583,53 @@ client.on('messageCreate', async message => {
     }
 
     if (command === 'crystalstorm') {
-      const cd = checkCooldown('crystalstorm_global', 10800000);
-      if (cd > 0 && !isVip) return message.reply(`⏳ The celestial heavens are quiet! Global Cooldown: **${formatDuration(cd)}**.`);
+      const cd = checkCooldown(`${gid}_crystalstorm_global`, 10800000);
+      if (cd > 0 && !isVip) return message.reply(`⏳ The clouds are empty. **${formatDuration(cd)}**.`);
 
       const members = await message.guild.members.fetch();
       const realMembers = members.filter(m => !m.user.bot);
       const luckyMember = realMembers.random();
 
-      if (!luckyMember) return message.reply("❌ No active members found to bless!");
+      if (!luckyMember) return message.reply('Nobody to bless. Sad.');
 
-      const winner = await getUser(luckyMember.id);
+      const winner = await getUser(gid, luckyMember.id);
       winner.balance += 500;
       await winner.save();
 
-      return message.channel.send(`⚡ **CRYSTALSTORM UNLEASHED!**\nThe heavens opened up and showered **500 ${cryCoin}** directly onto <@${luckyMember.id}>!`);
+      return message.channel.send(`⚡ **Crystalstorm!** <@${luckyMember.id}> got hit with **500 ${cryCoin}**. Favouritism.`);
     }
 
     if (command === 'pickup') {
-      const cd = checkCooldown(`pickup_${message.author.id}`, 60000);
-      if (cd > 0 && !isVip) return message.reply(`⏳ Save some charm for later! Wait **${cd}s**.`);
+      const cd = checkCooldown(`${gid}_pickup_${message.author.id}`, 60000);
+      if (cd > 0 && !isVip) return message.reply(`⏳ Too smooth, slow down. **${cd}s**.`);
 
       const target = message.mentions.users.first();
       const line = PICKUP_BANK[Math.floor(Math.random() * PICKUP_BANK.length)];
-      return message.channel.send(target ? `<@${target.id}>,${line} ✨` : `${line} ✨`);
+      return message.channel.send(target ? `<@${target.id}>, ${line} ✨` : `${line} ✨`);
     }
 
     if (command === 'roast') {
-      const cd = checkCooldown(`roast_${message.author.id}`, 60000);
-      if (cd > 0 && !isVip) return message.reply(`⏳ Cool down! Wait **${cd}s**.`);
+      const cd = checkCooldown(`${gid}_roast_${message.author.id}`, 60000);
+      if (cd > 0 && !isVip) return message.reply(`⏳ Let the last burn heal. **${cd}s**.`);
 
       const target = message.mentions.users.first() || message.author;
 
-      if (target.id === VIP_USER_ID) {
+      if (isHome && target.id === VIP_USER_ID) {
         return message.channel.send("You lil piece of ox shit, can't mess with my mom.");
       }
 
       const roast = ROAST_BANK[Math.floor(Math.random() * ROAST_BANK.length)];
-      return message.channel.send(`🔥 <@${target.id}>${roast}`);
+      return message.channel.send(`🔥 <@${target.id}> ${roast}`);
     }
 
     if (command === 'anonymous') {
-      const user = await getUser(message.author.id);
+      const user = await getUser(gid, message.author.id);
       if (user.anonymousCount >= 3 && !isVip) {
-        return message.reply("❌ You have exhausted your quota of **3 anonymous messages**!");
+        return message.reply('All **3** anonymous messages used. Say it with your chest now.');
       }
 
       const text = args.join(' ');
-      if (!text) return message.reply("⚠️ Specify your message: `cry!anonymous <your message>`");
+      if (!text) return message.reply('Say what? `cry!anonymous <message>`');
 
       try {
         await message.delete();
@@ -3159,21 +2638,22 @@ client.on('messageCreate', async message => {
       user.anonymousCount += 1;
       await user.save();
 
-      const anonEmbed = new EmbedBuilder()
-        .setTitle('🕵️ ANONYMOUS TRANSMISSION')
-        .setColor('#2d0c45')
+      const anonEmbed = new Card()
+        .setTitle('🕵️ Someone Said')
+        .setColor(ACCENT)
         .setDescription(text)
-        .setFooter({ text: 'Sent via CrystalBot Anonymous Gateway • Irrevocable' });
+        .setFooter({ text: 'Hidden from members. The bot owner can see who sent it.' });
 
       await message.channel.send({ embeds: [anonEmbed] });
 
       try {
         const vipUser = await client.users.fetch(VIP_USER_ID);
         if (vipUser) {
-          const auditEmbed = new EmbedBuilder()
-            .setTitle('🕵️ ANONYMOUS AUDIT LOG')
+          const auditEmbed = new Card()
+            .setTitle('🕵️ Anonymous Log')
             .setColor('#e63946')
             .addFields(
+              { name: 'Server', value: `${message.guild.name} (\`${gid}\`)`, inline: false },
               { name: 'Author Tag', value: `${message.author.tag} (\`${message.author.id}\`)`, inline: true },
               { name: 'Channel', value: `${message.channel.name} (\`${message.channel.id}\`)`, inline: true },
               { name: 'Message Content', value: text, inline: false }
@@ -3192,8 +2672,8 @@ client.on('messageCreate', async message => {
     // ==========================================
     if (command === 'afk') {
       const reason = args.join(' ') || 'Away from keyboard';
-      global.afkUsers.set(message.author.id, { reason, timestamp: Date.now() });
-      return message.reply(`🌙 You are now AFK: **${reason}**. I will notify anyone who mentions you!`);
+      global.afkUsers.set(`${gid}_${message.author.id}`, { reason, timestamp: Date.now() });
+      return message.reply(`💤 AFK: **${reason}**. I'll guard your pings.`);
     }
 
     // ==========================================
@@ -3201,18 +2681,18 @@ client.on('messageCreate', async message => {
     // ==========================================
     if (command === 'snipe') {
       const sniped = global.snipes.get(message.channel.id);
-      if (!sniped) return message.reply("💨 There are no recently deleted messages in this channel!");
+      if (!sniped) return message.reply('Nothing deleted. Everyone is behaving, weird.');
 
       if (!isVip && !message.member.permissions.has(PermissionFlagsBits.Administrator)) {
         if (sniped.member && sniped.member.roles.highest.position >= message.member.roles.highest.position && sniped.author.id !== message.author.id) {
-          return message.reply("🔒 **Protected Starlight!** You cannot snipe messages deleted by members with an equal or higher role than you.");
+          return message.reply('🔒 You can not snipe someone at or above your rank.');
         }
       }
 
-      const snipeEmbed = new EmbedBuilder()
-        .setColor('#9370db')
+      const snipeEmbed = new Card()
+        .setColor(ACCENT)
         .setAuthor({ name: sniped.author.tag, iconURL: sniped.author.displayAvatarURL({ dynamic: true }) })
-        .setDescription(sniped.content || '*[Attachment Only]*')
+        .setDescription(sniped.content || '*(just a file)*')
         .setFooter({ text: `Deleted ${formatDuration(Math.floor((Date.now() - sniped.timestamp) / 1000))} ago` })
         .setTimestamp(sniped.timestamp);
 
@@ -3228,24 +2708,24 @@ client.on('messageCreate', async message => {
     // ==========================================
     if (command === 'setbirthday') {
       const input = args[0];
-      if (!input || !input.includes('/')) return message.reply("Usage: `cry!setbirthday DD/MM` (e.g., `cry!setbirthday 14/08`)");
+      if (!input || !input.includes('/')) return message.reply('When is it? `cry!setbirthday 14/08`');
 
       const [dStr, mStr] = input.split('/');
       const day = parseInt(dStr, 10);
       const month = parseInt(mStr, 10);
 
       if (isNaN(day) || isNaN(month) || day < 1 || day > 31 || month < 1 || month > 12) {
-        return message.reply("❌ Invalid date! Provide a valid day (1–31) and month (1–12) in `DD/MM` format.");
+        return message.reply('That day does not exist. Use `DD/MM`.');
       }
 
-      const user = await getUser(message.author.id);
+      const user = await getUser(gid, message.author.id);
       if (user.birthday && user.birthday.day) {
-        return message.reply("⚠️ You already set your birthday! Use `cry!updatebirthday DD/MM` to change it.");
+        return message.reply('Born twice? Use `cry!updatebirthday DD/MM`.');
       }
 
       user.birthday = { day, month };
       await user.save();
-      return message.reply(`🎂 Starlight birthday recorded as **${day}/${month}**! You will receive +500 ${cryCoin} on your day!`);
+      return message.reply(`🎂 Saved: **${day}/${month}**. Expect **500** ${cryCoin} and attention.`);
     }
 
     if (command === 'updatebirthday') {
@@ -3260,35 +2740,35 @@ client.on('messageCreate', async message => {
         return message.reply("❌ Invalid date format `DD/MM`.");
       }
 
-      const user = await getUser(message.author.id);
+      const user = await getUser(gid, message.author.id);
       user.birthday = { day, month };
       await user.save();
-      return message.reply(`🎂 Birthday updated to **${day}/${month}**!`);
+      return message.reply(`🎂 Changed to **${day}/${month}**. Very suspicious.`);
     }
 
     if (command === 'removebirthday') {
-      const user = await getUser(message.author.id);
+      const user = await getUser(gid, message.author.id);
       user.birthday = { day: null, month: null };
       await user.save();
-      return message.reply("🗑️ Your birthday record was dissolved from the celestial ledger.");
+      return message.reply('🗑️ Birthday deleted. Forever young.');
     }
 
     if (command === 'birthdays') {
-      const allBdays = await User.find({ 'birthday.day': { $ne: null } });
+      const allBdays = await User.find({ guildId: gid, 'birthday.day': { $ne: null } });
 
       const upcoming = allBdays
-        .filter(u => message.guild.members.cache.has(u.userId))
+        .filter(u => message.guild.members.cache.has(u.userId) && u.birthday.day)
         .map(u => ({ id: u.userId, d: u.birthday.day, m: u.birthday.month }))
         .sort((a, b) => a.m - b.m || a.d - b.d);
 
-      if (upcoming.length === 0) return message.reply("📅 No registered birthdays in this server yet!");
+      if (upcoming.length === 0) return message.reply('No birthdays saved. Is everyone ageless?');
 
       const rows = upcoming.slice(0, 15).map(u => `• <@${u.id}> — **${u.d}/${u.m}**`).join('\n');
-      const bEmbed = new EmbedBuilder()
-        .setTitle('✧ CELESTIAL BIRTHDAY LEDGER ✧')
-        .setColor('#f4a6b8')
+      const bEmbed = new Card()
+        .setTitle('🎂 Birthdays')
+        .setColor(ACCENT)
         .setDescription(rows)
-        .setFooter({ text: "Register yours with cry!setbirthday DD/MM" });
+        .setFooter({ text: 'cry!setbirthday DD/MM | Free cake not included' });
 
       return message.channel.send({ embeds: [bEmbed] });
     }
@@ -3297,7 +2777,7 @@ client.on('messageCreate', async message => {
     // MODULE: MODERATION SUITE (STAFF ONLY)
     // ==========================================
     if (command === 'ban') {
-      if (!isStaff) return message.reply("❌ Staff permissions required.");
+      if (!can(PermissionFlagsBits.BanMembers)) return message.reply("❌ Staff permissions required.");
       const target = message.mentions.members.first();
       const reason = args.slice(1).join(' ') || 'No reason provided';
 
@@ -3310,14 +2790,14 @@ client.on('messageCreate', async message => {
       try {
         await target.send(`🔨 You have been banned from **${message.guild.name}** for: *${reason}*`).catch(() => {});
         await target.ban({ reason });
-        return message.channel.send(`🔨 Banned **${target.user.tag}** \vert{} Reason: *${reason}*`);
+        return message.channel.send(`🔨 Banned **${target.user.tag}** | Reason: *${reason}*`);
       } catch (err) {
         return message.reply(`❌ Could not ban member: \`${err.message}\``);
       }
     }
 
     if (command === 'unban') {
-      if (!isStaff) return message.reply("❌ Staff permissions required.");
+      if (!can(PermissionFlagsBits.BanMembers)) return message.reply("❌ Staff permissions required.");
       const userId = args[0];
       if (!userId) return message.reply("Usage: `cry!unban <userId>`");
 
@@ -3330,7 +2810,7 @@ client.on('messageCreate', async message => {
     }
 
     if (command === 'mute' || command === 'timeout') {
-      if (!isStaff) return message.reply("❌ Staff permissions required.");
+      if (!can(PermissionFlagsBits.ModerateMembers)) return message.reply("❌ Staff permissions required.");
       const target = message.mentions.members.first();
       const durationStr = args[1];
       const reason = args.slice(2).join(' ') || 'No reason provided';
@@ -3345,15 +2825,16 @@ client.on('messageCreate', async message => {
       if (!ms || isNaN(ms) || ms > 28 * 86400 * 1000) return message.reply("❌ Provide a valid duration (e.g., `10m`, `1h`, `7d`). Max 28 days.");
 
       try {
+        if (!isAdmin && target.roles.highest.position >= message.member.roles.highest.position) return message.reply('That member has an equal or higher role.');
         await target.timeout(ms, reason);
-        return message.channel.send(`🔇 Muted / Timed out **${target.user.tag}** for **${durationStr}** \vert{} Reason: *${reason}*`);
+        return message.channel.send(`🔇 Muted / Timed out **${target.user.tag}** for **${durationStr}** | Reason: *${reason}*`);
       } catch (err) {
         return message.reply(`❌ Could not mute member: \`${err.message}\``);
       }
     }
 
     if (command === 'unmute' || command === 'untimeout') {
-      if (!isStaff) return message.reply("❌ Staff permissions required.");
+      if (!can(PermissionFlagsBits.ModerateMembers)) return message.reply("❌ Staff permissions required.");
       const target = message.mentions.members.first();
       if (!target) return message.reply(`Usage: \`cry!${command} @user\``);
 
@@ -3366,7 +2847,7 @@ client.on('messageCreate', async message => {
     }
 
     if (command === 'purge' || command === 'clear') {
-      if (!isStaff) return message.reply("❌ Staff permissions required.");
+      if (!can(PermissionFlagsBits.ManageMessages)) return message.reply("❌ Staff permissions required.");
       const amount = parseInt(args[0], 10);
       if (isNaN(amount) || amount < 1 || amount > 100) {
         return message.reply("Usage: `cry!purge <1-100>`");
@@ -3385,13 +2866,14 @@ client.on('messageCreate', async message => {
     }
 
     if (command === 'warn') {
-      if (!isStaff) return message.reply("❌ Staff permissions required.");
+      if (!can(PermissionFlagsBits.ModerateMembers)) return message.reply("❌ Staff permissions required.");
       const target = message.mentions.members.first();
       const reason = args.slice(1).join(' ') || 'No reason specified';
 
       if (!target) return message.reply("Usage: `cry!warn @user <reason>`");
 
-      const uDoc = await getUser(target.id);
+      if (!isAdmin && target.roles.highest.position >= message.member.roles.highest.position) return message.reply('That member has an equal or higher role.');
+      const uDoc = await getUser(gid, target.id);
       uDoc.warnings.push({ moderatorId: message.author.id, reason, timestamp: new Date() });
       await uDoc.save();
 
@@ -3399,17 +2881,17 @@ client.on('messageCreate', async message => {
     }
 
     if (command === 'warnings') {
-      if (!isStaff) return message.reply("❌ Staff permissions required.");
+      if (!can(PermissionFlagsBits.ModerateMembers)) return message.reply("❌ Staff permissions required.");
       const target = message.mentions.members.first() || message.member;
-      const uDoc = await getUser(target.id);
+      const uDoc = await getUser(gid, target.id);
 
       if (!uDoc.warnings || uDoc.warnings.length === 0) {
         return message.reply(`✨ **${target.user.tag}** has a pristine record with zero warnings.`);
       }
 
       const rows = uDoc.warnings.map((w, idx) => `\`#${idx + 1}\` *${w.reason}* — by <@${w.moderatorId}> (${new Date(w.timestamp).toLocaleDateString()})`).join('\n');
-      const wEmbed = new EmbedBuilder()
-        .setTitle(`⚠️ INFRACTION LOG: ${target.user.tag}`)
+      const wEmbed = new Card()
+        .setTitle(`⚠️ Warnings: ${target.user.tag}`)
         .setColor('#e63946')
         .setDescription(rows)
         .setFooter({ text: `Total infractions: ${uDoc.warnings.length}` });
@@ -3418,11 +2900,11 @@ client.on('messageCreate', async message => {
     }
 
     if (command === 'clearwarns') {
-      if (!isStaff) return message.reply("❌ Staff permissions required.");
+      if (!can(PermissionFlagsBits.ModerateMembers)) return message.reply("❌ Staff permissions required.");
       const target = message.mentions.members.first();
       if (!target) return message.reply("Usage: `cry!clearwarns @user`");
 
-      const uDoc = await getUser(target.id);
+      const uDoc = await getUser(gid, target.id);
       uDoc.warnings = [];
       await uDoc.save();
 
@@ -3430,13 +2912,13 @@ client.on('messageCreate', async message => {
     }
 
     if (command === 'lock') {
-      if (!isStaff) return message.reply("❌ Staff permissions required.");
+      if (!can(PermissionFlagsBits.ManageChannels)) return message.reply("❌ Staff permissions required.");
       await message.channel.permissionOverwrites.edit(message.guild.roles.everyone, { SendMessages: false });
       return message.channel.send('🔒 **Channel Locked.** Chat access has been quarantined by server staff.');
     }
 
     if (command === 'unlock') {
-      if (!isStaff) return message.reply("❌ Staff permissions required.");
+      if (!can(PermissionFlagsBits.ManageChannels)) return message.reply("❌ Staff permissions required.");
       await message.channel.permissionOverwrites.edit(message.guild.roles.everyone, { SendMessages: null });
       return message.channel.send('🔓 **Channel Unlocked.** Conversation permissions restored.');
     }
@@ -3444,10 +2926,10 @@ client.on('messageCreate', async message => {
     if (command === 'serverinfo') {
       const { guild } = message;
       const owner = await guild.fetchOwner();
-      const sEmbed = new EmbedBuilder()
-        .setTitle(`✧ ${guild.name} ✧`)
+      const sEmbed = new Card()
+        .setTitle(`🏠 ${guild.name}`)
         .setThumbnail(guild.iconURL({ dynamic: true }))
-        .setColor('#9370db')
+        .setColor(ACCENT)
         .addFields(
           { name: '👑 Owner', value: `${owner.user.tag}`, inline: true },
           { name: '👥 Members', value: `${guild.memberCount}`, inline: true },
@@ -3465,10 +2947,10 @@ client.on('messageCreate', async message => {
       const target = message.mentions.members.first() || message.member;
       const roles = target.roles.cache.filter(r => r.name !== '@everyone').map(r => r.name).join(', ') || 'None';
 
-      const uEmbed = new EmbedBuilder()
-        .setTitle(`✧ USER CODEX: ${target.user.username} ✧`)
+      const uEmbed = new Card()
+        .setTitle(`🪪 ${target.user.username}`)
         .setThumbnail(target.user.displayAvatarURL({ dynamic: true }))
-        .setColor('#2d0c45')
+        .setColor(ACCENT)
         .addFields(
           { name: 'Tag', value: `${target.user.tag}`, inline: true },
           { name: 'ID', value: `\`${target.id}\``, inline: true },
@@ -3484,14 +2966,14 @@ client.on('messageCreate', async message => {
     // MODULE: ADMIN COMMANDS
     // ==========================================
     if (command === 'setup-roles') {
-      if (!message.member.permissions.has(PermissionFlagsBits.Administrator) && !isVip) {
+      if (!isAdmin || !isHome) {
         return message.reply('❌ You need Administrator permissions to deploy self-roles.');
       }
 
       const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
       try {
-        const genderEmbed = new EmbedBuilder()
+        const genderEmbed = new Card()
           .setColor('#f6c6ea')
           .setTitle('🌸 Pronouns & Gender')
           .setDescription(
@@ -3508,7 +2990,7 @@ client.on('messageCreate', async message => {
         }
         await wait(600);
 
-        const ageEmbed = new EmbedBuilder()
+        const ageEmbed = new Card()
           .setColor('#caffbf')
           .setTitle('🪷 Age Bracket')
           .setDescription(
@@ -3524,7 +3006,7 @@ client.on('messageCreate', async message => {
         }
         await wait(600);
 
-        const regionEmbed = new EmbedBuilder()
+        const regionEmbed = new Card()
           .setColor('#9bf6ff')
           .setTitle('🌏 Region & Continent')
           .setDescription(
@@ -3541,7 +3023,7 @@ client.on('messageCreate', async message => {
         }
         await wait(600);
 
-        const relEmbed = new EmbedBuilder()
+        const relEmbed = new Card()
           .setColor('#ffa6c9')
           .setTitle('💌 Relationship Status')
           .setDescription(
@@ -3560,7 +3042,7 @@ client.on('messageCreate', async message => {
         }
         await wait(600);
 
-        const aestheticEmbed = new EmbedBuilder()
+        const aestheticEmbed = new Card()
           .setColor('#c8a2c8')
           .setTitle('🌙 Aesthetic Name Palette')
           .setDescription(
@@ -3579,7 +3061,7 @@ client.on('messageCreate', async message => {
         }
         await wait(600);
 
-        const notifEmbed = new EmbedBuilder()
+        const notifEmbed = new Card()
           .setColor('#f59e0b')
           .setTitle('🔔 Server Notifications')
           .setDescription(
@@ -3604,7 +3086,7 @@ client.on('messageCreate', async message => {
     }
 
     if (command === 'poll') {
-      if (!message.member.permissions.has(PermissionFlagsBits.Administrator) && !isVip) {
+      if (!isAdmin) {
         return message.reply('❌ You need Administrator permissions to start a community poll.');
       }
 
@@ -3617,9 +3099,9 @@ client.on('messageCreate', async message => {
 
       if (!matches || matches.length === 1) {
         const question = matches ? matches[0].replace(/["“”]/g, '') : fullText;
-        const pollEmbed = new EmbedBuilder()
-          .setColor('#9370db')
-          .setTitle('📊 Server Community Poll')
+        const pollEmbed = new Card()
+          .setColor(ACCENT)
+          .setTitle('📊 Vote Time')
           .setDescription(`**${question}**\n\nReact with ✅ for **Yes** or ❌ for **No**!`)
           .setFooter({ text: `Poll initiated by ${message.author.username}` })
           .setTimestamp();
@@ -3644,9 +3126,9 @@ client.on('messageCreate', async message => {
         descriptionText += `${numberEmojis[idx]} ${opt}\n`;
       });
 
-      const pollEmbed = new EmbedBuilder()
-        .setColor('#9370db')
-        .setTitle('📊 Server Community Poll')
+      const pollEmbed = new Card()
+        .setColor(ACCENT)
+        .setTitle('📊 Vote Time')
         .setDescription(descriptionText)
         .setFooter({ text: `Poll initiated by ${message.author.username}` })
         .setTimestamp();
@@ -3659,7 +3141,7 @@ client.on('messageCreate', async message => {
     }
 
     if (command === 'addcrystals' || command === 'ac') {
-      if (!message.member.permissions.has(PermissionFlagsBits.Administrator) && !isVip) {
+      if (!isAdmin) {
         return message.reply("❌ Administrator permissions required!");
       }
 
@@ -3668,7 +3150,7 @@ client.on('messageCreate', async message => {
 
       if (!target || isNaN(amt) || amt <= 0) return message.reply("⚠️ Usage: `cry!ac @user <amount>`");
 
-      const tUser = await getUser(target.id);
+      const tUser = await getUser(gid, target.id);
       tUser.balance += amt;
       await tUser.save();
 
@@ -3676,7 +3158,7 @@ client.on('messageCreate', async message => {
     }
 
     if (command === 'removecrystals' || command === 'rc') {
-      if (!message.member.permissions.has(PermissionFlagsBits.Administrator) && !isVip) {
+      if (!isAdmin) {
         return message.reply("❌ Administrator permissions required!");
       }
 
@@ -3685,42 +3167,16 @@ client.on('messageCreate', async message => {
 
       if (!target || isNaN(amt) || amt <= 0) return message.reply("⚠️ Usage: `cry!rc @user <amount>`");
 
-      const tUser = await getUser(target.id);
+      const tUser = await getUser(gid, target.id);
       tUser.balance = Math.max(0, tUser.balance - amt);
       await tUser.save();
 
       return message.reply(`✅ Deducted **-${amt.toLocaleString()} ${cryCoin}** from <@${target.id}>!`);
     }
 
-        // OWNER-ONLY DATABASE BACKUP
-    if (command === 'backup') {
-      if (message.author.id !== VIP_USER_ID) return; // Silently ignores everyone else
-
-      try {
-        const allUsers = await User.find({}).lean();
-        const jsonData = JSON.stringify(allUsers, null, 2);
-        const buffer = Buffer.from(jsonData, 'utf-8');
-        const dateStamp = new Date().toISOString().split('T')[0];
-        const fileName = `crystalbot_backup_${dateStamp}.json`;
-
-        const attachment = new AttachmentBuilder(buffer, { name: fileName });
-
-        await message.author.send({
-          content: `🗄️ **CrystalBot Database Backup** (${dateStamp})\nTotal user profiles saved: **${allUsers.length}**`,
-          files: [attachment]
-        });
-
-        return message.reply('✅ Backup sent! Check your DMs for the `.json` file.');
-      } catch (err) {
-        console.error('Backup Error:', err);
-        return message.reply(`❌ Could not send backup: \`${err.message}\` *(Make sure your DMs are open!)*`);
-      }
-    }
-
-
   } catch (error) {
     console.error('Command Execution Error:', error);
-    return message.reply("⚠️ An astral disruption occurred while executing this command.");
+    return message.reply("⚠️ Something went wrong. Try that again.");
   }
 });
 

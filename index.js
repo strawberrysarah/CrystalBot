@@ -675,7 +675,7 @@ async function fetchGif(command) {
   const category = command === 'pinch' ? 'poke' : command;
   try {
     const res = await fetch(`https://nekos.best/api/v2/${category}`, {
-      headers: { 'User-Agent': 'CrystalBot (Discord bot)' },
+      headers: { 'User-Agent': `CrystalBot/1.0 (https://discord.com/oauth2/authorize?client_id=${client.user.id})` },
       signal: AbortSignal.timeout(5000)
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);

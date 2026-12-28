@@ -3692,6 +3692,32 @@ client.on('messageCreate', async message => {
       return message.reply(`✅ Deducted **-${amt.toLocaleString()} ${cryCoin}** from <@${target.id}>!`);
     }
 
+        // OWNER-ONLY DATABASE BACKUP
+    if (command === 'backup') {
+      if (message.author.id !== VIP_USER_ID) return; // Silently ignores everyone else
+
+      try {
+        const allUsers = await User.find({}).lean();
+        const jsonData = JSON.stringify(allUsers, null, 2);
+        const buffer = Buffer.from(jsonData, 'utf-8');
+        const dateStamp = new Date().toISOString().split('T')[0];
+        const fileName = `crystalbot_backup_${dateStamp}.json`;
+
+        const attachment = new AttachmentBuilder(buffer, { name: fileName });
+
+        await message.author.send({
+          content: `🗄️ **CrystalBot Database Backup** (${dateStamp})\nTotal user profiles saved: **${allUsers.length}**`,
+          files: [attachment]
+        });
+
+        return message.reply('✅ Backup sent! Check your DMs for the `.json` file.');
+      } catch (err) {
+        console.error('Backup Error:', err);
+        return message.reply(`❌ Could not send backup: \`${err.message}\` *(Make sure your DMs are open!)*`);
+      }
+    }
+
+
   } catch (error) {
     console.error('Command Execution Error:', error);
     return message.reply("⚠️ An astral disruption occurred while executing this command.");

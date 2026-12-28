@@ -634,7 +634,8 @@ const guildConfigSchema = new mongoose.Schema({
   ticketStaffRoleId: String,
   ticketLogChannelId: String,
   ticketCategoryId: String,
-  ticketCount: { type: Number, default: 0 }
+  ticketCount: { type: Number, default: 0 },
+  roleIds: { type: Map, of: String, default: {} }
 });
 const GuildConfig = mongoose.model('CrystalGuild', guildConfigSchema, 'crystalguilds');
 const getConfig = guildId => GuildConfig.findOneAndUpdate({ guildId }, {}, { upsert: true, new: true, setDefaultsOnInsert: true });
@@ -645,7 +646,7 @@ const CATEGORIES = {
   shop: { title: '🛍️ Shop & Roles', cmds: ['shop', 'buy', 'sell', 'inv', 'roleshop', 'buyrole', 'equip', 'unequip', 'myroles'] },
   games: { title: '🎮 Games', cmds: ['slots', 'rps', 'chessduel', 'trivia', 'imposter', 'imposterlearn', 'crystalstorm', 'cf', 'dice'] },
   garden: { title: '🌱 Garden', cmds: ['sow', 'water', 'fertilise', 'harvest', 'plants'] },
-  love: { title: '💞 Love', cmds: ['propose', 'breakup', 'marry', 'divorce', 'lovie', 'partner', 'ship'] },
+  love: { title: '💞 Love', cmds: ['propose', 'breakup', 'marry', 'divorce', 'love', 'partner', 'ship'] },
   social: { title: '🤝 Social', cmds: ['hug', 'pat', 'kiss', 'highfive', 'dance', 'laugh', 'blush', 'poke', 'pinch', 'bite', 'bonk', 'slap', 'punch'] },
   fun: { title: '✨ Fun', cmds: ['gay', 'lesbian', 'rate', 'pickup', 'roast', 'anonymous'] },
   utility: { title: '🧰 Utility', cmds: ['profile', 'cd', 'afk', 'snipe', 'setbirthday', 'updatebirthday', 'removebirthday', 'birthdays', 'userinfo', 'serverinfo'] }
@@ -662,11 +663,60 @@ function helpPage(page) {
 function adminPanel() {
   return panel('Staff Commands', [
     '### 🛡️ Moderation', '`ban` `unban` `mute` `unmute` `warn` `warnings` `clearwarns` `purge` `lock` `unlock`',
-    '### ⚙️ Server setup', '`setup-roles` `poll` `ticketsetup`',
+    '### ⚙️ Server setup', '`createroles` `setup-roles` `poll` `ticketsetup`',
     '### 🔕 Turn commands off or on', '`disable <name> [#channel]`', '`enable <name> [#channel]`', '`disabled`',
     `Names: any command, \`all\`, or ${Object.keys(CATEGORIES).map(k => `\`${k}\``).join(' ')}`,
     '### 💎 Crystals', '`ac @user <amount>` `rc @user <amount>`'
   ].join('\n'));
+}
+
+// Fresh anime GIF from nekos.best (free, no key). The message still sends if it is down.
+async function fetchGif(command) {
+  const category = command === 'pinch' ? 'poke' : command;
+  try {
+    const res = await fetch(`https://nekos.best/api/v2/${category}`, {
+      headers: { 'User-Agent': 'CrystalBot (Discord bot)' },
+      signal: AbortSignal.timeout(5000)
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()).results?.[0]?.url;
+  } catch (err) {
+    console.error('GIF Error:', err.message);
+    return null;
+  }
+}
+
+// Each server has its own role IDs. This maps a main-server role to the local copy.
+const roleMaps = new Map();
+const rid = (guildId, mainId) => roleMaps.get(guildId)?.get(mainId) || mainId;
+
+async function createRoles(message, config) {
+  const source = client.guilds.cache.get(homeGuildId());
+  if (!source) return message.reply('I cannot see the main server, so I have nothing to copy.');
+  if (source.id === message.guild.id) return message.reply('This is the main server. The roles are already here.');
+  await message.reply('🎨 Copying roles. Give me a minute.');
+  const originals = await source.roles.fetch();
+  const existing = await message.guild.roles.fetch();
+  const ids = [...new Set([...ROLE_CATALOG.map(r => r.roleId), ...Object.values(REACTION_ROLES_MAP)])];
+  let made = 0, failed = 0;
+  for (const id of ids) {
+    const original = originals.get(id);
+    if (!original) { failed++; continue; }
+    if (existing.has(config.roleIds.get(id))) continue;
+    try {
+      // only reuse a same-named role if it grants no permissions
+      const same = existing.find(r => r.name === original.name && r.permissions.bitfield === 0n);
+      const role = same || await message.guild.roles.create({ name: original.name, color: original.color, permissions: [], reason: 'CrystalBot role copy' });
+      config.roleIds.set(id, role.id);
+      await config.save();
+      if (!same) made++;
+    } catch (err) {
+      console.error('Role copy error:', err.message);
+      failed++;
+    }
+  }
+  roleMaps.set(message.guild.id, new Map(config.roleIds));
+  return message.channel.send(`✅ Done. **${made}** roles created${failed ? `, **${failed}** failed (check my Manage Roles permission, then run it again)` : ''}. Now run \`cry!setup-roles\` in your roles channel.`);
 }
 
 // Returns true if the command was one of the new ones and has been handled
@@ -693,10 +743,15 @@ async function handleServerCommand(message, command, args, isAdmin) {
     return true;
   }
 
-  if (!['disable', 'enable', 'disabled', 'ticketsetup'].includes(command)) return false;
+  if (!['disable', 'enable', 'disabled', 'ticketsetup', 'createroles'].includes(command)) return false;
   if (!isAdmin) { await message.reply('You need Administrator permission for this.'); return true; }
   const config = await getConfig(message.guild.id);
   const channel = message.mentions.channels.first() || message.channel;
+
+  if (command === 'createroles') {
+    await createRoles(message, config);
+    return true;
+  }
 
   if (command === 'disabled') {
     const lines = [...config.disabled.entries()].filter(([, l]) => l.length).map(([id, l]) => `<#${id}>: ${l.map(x => `\`${x}\``).join(' ')}`);
@@ -813,6 +868,7 @@ client.once('ready', async () => {
     if (!home) throw new Error('Set HOME_GUILD_ID in your environment to your main server ID.');
     await User.collection.updateMany({ guildId: { $exists: false } }, { $set: { guildId: home } });
     await User.syncIndexes();
+    for (const c of await GuildConfig.find({})) roleMaps.set(c.guildId, new Map(c.roleIds));
     dbReady = true;
     console.log('Database ready (per-server data)');
   } catch (err) {
@@ -870,8 +926,9 @@ client.on('messageReactionAdd', async (reaction, user) => {
     try { await reaction.message.fetch(); } catch { return; }
   }
 
-  const roleId = REACTION_ROLES_MAP[reaction.emoji.name];
-  if (!roleId) return;
+  const mainRoleId = REACTION_ROLES_MAP[reaction.emoji.name];
+  if (!mainRoleId) return;
+  const roleId = rid(reaction.message.guildId, mainRoleId);
 
   const guild = reaction.message.guild;
   if (!guild) return;
@@ -897,8 +954,9 @@ client.on('messageReactionRemove', async (reaction, user) => {
     try { await reaction.message.fetch(); } catch { return; }
   }
 
-  const roleId = REACTION_ROLES_MAP[reaction.emoji.name];
-  if (!roleId) return;
+  const mainRoleId = REACTION_ROLES_MAP[reaction.emoji.name];
+  if (!mainRoleId) return;
+  const roleId = rid(reaction.message.guildId, mainRoleId);
 
   const guild = reaction.message.guild;
   if (!guild) return;
@@ -1355,7 +1413,7 @@ client.on('messageCreate', async message => {
         const pageRoles = ROLE_CATALOG.slice(start, start + 5);
 
         const lines = pageRoles.map(r => {
-          return `**${r.name}**  ${r.price.toLocaleString()} ${cryCoin}\n\`${r.id}\`  ${r.desc}`;
+          return `${message.guild.roles.cache.has(rid(gid, r.roleId)) ? `<@&${rid(gid, r.roleId)}>` : `**${r.name}**`}  ${r.price.toLocaleString()} ${cryCoin}\n\`${r.id}\`  ${r.desc}`;
         }).join('\n\n');
 
         return new Card()
@@ -1407,7 +1465,7 @@ client.on('messageCreate', async message => {
       user.equippedRole = roleItem.name;
 
       try {
-        const guildRole = message.guild.roles.cache.get(roleItem.roleId);
+        const guildRole = message.guild.roles.cache.get(rid(gid, roleItem.roleId));
         if (guildRole) await message.member.roles.add(guildRole);
       } catch (err) {
         console.warn('Role assign failed in guild hierarchy:', err.message);
@@ -1432,7 +1490,7 @@ client.on('messageCreate', async message => {
       }
 
       try {
-        const allVanityIds = ROLE_CATALOG.map(r => r.roleId);
+        const allVanityIds = ROLE_CATALOG.map(r => rid(gid, r.roleId));
         await message.member.roles.remove(allVanityIds);
       } catch {}
 
@@ -1440,7 +1498,7 @@ client.on('messageCreate', async message => {
 
       let roleNotice = '';
       try {
-        const targetGuildRole = message.guild.roles.cache.get(roleItem.roleId);
+        const targetGuildRole = message.guild.roles.cache.get(rid(gid, roleItem.roleId));
         if (targetGuildRole) {
           await message.member.roles.add(targetGuildRole);
           roleNotice = ` and assigned you the **${targetGuildRole.name}** server role!`;
@@ -1458,7 +1516,7 @@ client.on('messageCreate', async message => {
       user.equippedRole = 'Default Prism';
 
       try {
-        const allVanityIds = ROLE_CATALOG.map(r => r.roleId);
+        const allVanityIds = ROLE_CATALOG.map(r => rid(gid, r.roleId));
         await message.member.roles.remove(allVanityIds);
       } catch {}
 
@@ -2354,7 +2412,7 @@ client.on('messageCreate', async message => {
       return message.reply(`💔 <@${message.author.id}> threw the ring in a dumpster. <@${exId}>, you're free.`);
     }
 
-    if (command === 'lovie') {
+    if (command === 'love') {
       const user = await getUser(gid, message.author.id);
       if (!user.spouseId) return message.reply('Lovies need a spouse. `cry!marry` first.');
 
@@ -2421,19 +2479,19 @@ client.on('messageCreate', async message => {
     // MODULE: SOCIAL INTERACTIONS
     // ==========================================
     const SOCIAL_ACTIONS = {
-      slap: { gif: 'https://media.tenor.com/Ws6Dm1ZW_vMAAAAC/anime-slap.gif', text: (a, t) => `💥 <@${a}> slapped <@${t}> into next week.` },
-      bonk: { gif: 'https://media.tenor.com/e5kFh9pZgHIAAAAC/bonk-anime.gif', text: (a, t) => `🔨 <@${a}> bonked <@${t}>. Reset complete.` },
-      poke: { gif: 'https://media.tenor.com/34pM-p1x2-4AAAAC/poke-anime.gif', text: (a, t) => `👉 <@${a}> poked <@${t}>. And again. And again.` },
-      punch: { gif: 'https://media.tenor.com/BoYBoopAYekAAAAC/anime-punch.gif', text: (a, t) => `🥊 <@${a}> punched <@${t}>. Violence was the answer today.` },
-      pinch: { gif: 'https://media.tenor.com/h5vYp9pZgHIAAAAC/anime-pinch.gif', text: (a, t) => `🤏 <@${a}> pinched <@${t}>'s cheek like an auntie.` },
-      bite: { gif: 'https://media.tenor.com/b9L_YhRzW_gAAAAC/anime-bite.gif', text: (a, t) => `🦷 <@${a}> bit <@${t}>. Get your shots.` },
-      hug: { gif: 'https://media.tenor.com/7xZlqN0i3lAAAAAC/anime-hug.gif', text: (a, t) => `🫂 <@${a}> hugged <@${t}>. No escape.` },
-      kiss: { gif: 'https://media.tenor.com/F0228X8ToqAAAAAC/anime-kiss.gif', text: (a, t) => `💋 <@${a}> blew a kiss at <@${t}>. The chat looks away.` },
-      pat: { gif: 'https://media.tenor.com/E6fWJRekLGgAAAAC/anime-pat.gif', text: (a, t) => `✨ <@${a}> patted <@${t}>. Good human.` },
-      highfive: { gif: 'https://media.tenor.com/1G8jJmF4b8YAAAAC/anime-high-five.gif', text: (a, t) => `🖐️ <@${a}> high-fived <@${t}>. It actually landed.` },
-      dance: { gif: 'https://media.tenor.com/U3eT2B2x1oQAAAAC/anime-dance.gif', text: (a, t) => t ? `💃 <@${a}> dragged <@${t}> onto the dance floor.` : `💃 <@${a}> is dancing alone. Fearless.` },
-      laugh: { gif: 'https://media.tenor.com/Q2eR4yL2mB8AAAAC/anime-laugh.gif', text: (a, t) => t ? `😂 <@${a}> is laughing at <@${t}>. Not with.` : `😂 <@${a}> lost it.` },
-      blush: { gif: 'https://media.tenor.com/y2eF9kL2mB8AAAAC/anime-blush.gif', text: (a, t) => t ? `😳 <@${a}> blushed at <@${t}>. Noted.` : `😳 <@${a}> went red.` }
+      slap: { text: (a, t) => `💥 <@${a}> slapped <@${t}> into next week.` },
+      bonk: { text: (a, t) => `🔨 <@${a}> bonked <@${t}>. Reset complete.` },
+      poke: { text: (a, t) => `👉 <@${a}> poked <@${t}>. And again. And again.` },
+      punch: { text: (a, t) => `🥊 <@${a}> punched <@${t}>. Violence was the answer today.` },
+      pinch: { text: (a, t) => `🤏 <@${a}> pinched <@${t}>'s cheek like an auntie.` },
+      bite: { text: (a, t) => `🦷 <@${a}> bit <@${t}>. Get your shots.` },
+      hug: { text: (a, t) => `🫂 <@${a}> hugged <@${t}>. No escape.` },
+      kiss: { text: (a, t) => `💋 <@${a}> blew a kiss at <@${t}>. The chat looks away.` },
+      pat: { text: (a, t) => `✨ <@${a}> patted <@${t}>. Good human.` },
+      highfive: { text: (a, t) => `🖐️ <@${a}> high-fived <@${t}>. It actually landed.` },
+      dance: { text: (a, t) => t ? `💃 <@${a}> dragged <@${t}> onto the dance floor.` : `💃 <@${a}> is dancing alone. Fearless.` },
+      laugh: { text: (a, t) => t ? `😂 <@${a}> is laughing at <@${t}>. Not with.` : `😂 <@${a}> lost it.` },
+      blush: { text: (a, t) => t ? `😳 <@${a}> blushed at <@${t}>. Noted.` : `😳 <@${a}> went red.` }
     };
 
     if (SOCIAL_ACTIONS[command]) {
@@ -2446,8 +2504,11 @@ client.on('messageCreate', async message => {
 
       const sEmbed = new Card()
         .setColor(ACCENT)
-        .setDescription(action.text(message.author.id, target ? target.id : null))
-        .setImage(action.gif);
+        .setDescription(action.text(message.author.id, target ? target.id : null));
+
+      const gifUrl = await fetchGif(command);
+
+      if (gifUrl) sEmbed.setImage(gifUrl);
 
       return message.reply({ embeds: [sEmbed] });
     }
@@ -2966,7 +3027,8 @@ client.on('messageCreate', async message => {
     // MODULE: ADMIN COMMANDS
     // ==========================================
     if (command === 'setup-roles') {
-      if (!isAdmin || !isHome) {
+      if (!isHome && !roleMaps.get(gid)?.size) return message.reply('Run `cry!createroles` first.');
+      if (!isAdmin) {
         return message.reply('❌ You need Administrator permissions to deploy self-roles.');
       }
 
@@ -2978,10 +3040,10 @@ client.on('messageCreate', async message => {
           .setTitle('🌸 Pronouns & Gender')
           .setDescription(
             'React below to claim your pronouns:\n\n' +
-            '🌸 • <@&1558480429273583678> — `She / Her`\n' +
-            '🌿 • <@&1558480593073868841> — `He / Him`\n' +
-            '🌙 • <@&1558480712695414874> — `They / Them`\n' +
-            '✨ • <@&1558480820874780722> — `Any / All`'
+            '🌸 • <@&' + rid(gid, '1558480429273583678') + '> — `She / Her`\n' +
+            '🌿 • <@&' + rid(gid, '1558480593073868841') + '> — `He / Him`\n' +
+            '🌙 • <@&' + rid(gid, '1558480712695414874') + '> — `They / Them`\n' +
+            '✨ • <@&' + rid(gid, '1558480820874780722') + '> — `Any / All`'
           );
         const m1 = await message.channel.send({ embeds: [genderEmbed] });
         for (const emoji of ['🌸', '🌿', '🌙', '✨']) {
@@ -2995,9 +3057,9 @@ client.on('messageCreate', async message => {
           .setTitle('🪷 Age Bracket')
           .setDescription(
             'React below to claim your age group:\n\n' +
-            '🐣 • <@&1558481003746697266> — `13 – 17`\n' +
-            '🪷 • <@&1558481095446495233> — `18 – 21`\n' +
-            '☕ • <@&1558481253370433536> — `21+`'
+            '🐣 • <@&' + rid(gid, '1558481003746697266') + '> — `13 – 17`\n' +
+            '🪷 • <@&' + rid(gid, '1558481095446495233') + '> — `18 – 21`\n' +
+            '☕ • <@&' + rid(gid, '1558481253370433536') + '> — `21+`'
           );
         const m2 = await message.channel.send({ embeds: [ageEmbed] });
         for (const emoji of ['🐣', '🪷', '☕']) {
@@ -3011,10 +3073,10 @@ client.on('messageCreate', async message => {
           .setTitle('🌏 Region & Continent')
           .setDescription(
             'React below to show where you are logging in from:\n\n' +
-            '🌏 • <@&1558481398069727362> — `Asia`\n' +
-            '🌍 • <@&1558481498347413584> — `Europe`\n' +
-            '🌎 • <@&1558481607093125200> — `Americas`\n' +
-            '🏝️ • <@&1558482222242209904> — `Other`'
+            '🌏 • <@&' + rid(gid, '1558481398069727362') + '> — `Asia`\n' +
+            '🌍 • <@&' + rid(gid, '1558481498347413584') + '> — `Europe`\n' +
+            '🌎 • <@&' + rid(gid, '1558481607093125200') + '> — `Americas`\n' +
+            '🏝️ • <@&' + rid(gid, '1558482222242209904') + '> — `Other`'
           );
         const m3 = await message.channel.send({ embeds: [regionEmbed] });
         for (const emoji of ['🌏', '🌍', '🌎', '🏝️']) {
@@ -3028,12 +3090,12 @@ client.on('messageCreate', async message => {
           .setTitle('💌 Relationship Status')
           .setDescription(
             'React below to display your status on your profile:\n\n' +
-            '💙 • <@&1558482393395101897> — `Single`\n' +
-            '💖 • <@&1558482471891247204> — `Taken`\n' +
-            '💍 • <@&1558482562593067089> — `Married`\n' +
-            '🍿 • <@&1558482718705188874> — `Third Wheeler`\n' +
-            '💌 • <@&1558482810136694844> — `Hopeless Romantic`\n' +
-            '🥀 • <@&1558482907755053286> — `I Give Up`'
+            '💙 • <@&' + rid(gid, '1558482393395101897') + '> — `Single`\n' +
+            '💖 • <@&' + rid(gid, '1558482471891247204') + '> — `Taken`\n' +
+            '💍 • <@&' + rid(gid, '1558482562593067089') + '> — `Married`\n' +
+            '🍿 • <@&' + rid(gid, '1558482718705188874') + '> — `Third Wheeler`\n' +
+            '💌 • <@&' + rid(gid, '1558482810136694844') + '> — `Hopeless Romantic`\n' +
+            '🥀 • <@&' + rid(gid, '1558482907755053286') + '> — `I Give Up`'
           );
         const m4 = await message.channel.send({ embeds: [relEmbed] });
         for (const emoji of ['💙', '💖', '💍', '🍿', '💌', '🥀']) {
@@ -3047,12 +3109,12 @@ client.on('messageCreate', async message => {
           .setTitle('🌙 Aesthetic Name Palette')
           .setDescription(
             'React below to change your name color in chat:\n\n' +
-            '🔮 • <@&1558483084884574411> — `Moonlight`\n' +
-            '☁️ • <@&1558483165293707344> — `Daydream`\n' +
-            '🩷 • <@&1558483247237828681> — `Rosewater`\n' +
-            '💜 • <@&1558483493644668998> — `Ethereal`\n' +
-            '🌌 • <@&1558483592378581113> — `Blue Hour`\n' +
-            '🌷 • <@&1558483731701047406> — `Lover`'
+            '🔮 • <@&' + rid(gid, '1558483084884574411') + '> — `Moonlight`\n' +
+            '☁️ • <@&' + rid(gid, '1558483165293707344') + '> — `Daydream`\n' +
+            '🩷 • <@&' + rid(gid, '1558483247237828681') + '> — `Rosewater`\n' +
+            '💜 • <@&' + rid(gid, '1558483493644668998') + '> — `Ethereal`\n' +
+            '🌌 • <@&' + rid(gid, '1558483592378581113') + '> — `Blue Hour`\n' +
+            '🌷 • <@&' + rid(gid, '1558483731701047406') + '> — `Lover`'
           );
         const m5 = await message.channel.send({ embeds: [aestheticEmbed] });
         for (const emoji of ['🔮', '☁️', '🩷', '💜', '🌌', '🌷']) {
@@ -3066,10 +3128,10 @@ client.on('messageCreate', async message => {
           .setTitle('🔔 Server Notifications')
           .setDescription(
             'React below to opt-in or out of specific event pings:\n\n' +
-            '🔔 • <@&1558483922654863370> — `Arise`\n' +
-            '🎮 • <@&1558484017710629075> — `Gaming`\n' +
-            '🎬 • <@&1558484104843100190> — `Movie`\n' +
-            '⛩️ • <@&1558484202184515734> — `Anime`'
+            '🔔 • <@&' + rid(gid, '1558483922654863370') + '> — `Arise`\n' +
+            '🎮 • <@&' + rid(gid, '1558484017710629075') + '> — `Gaming`\n' +
+            '🎬 • <@&' + rid(gid, '1558484104843100190') + '> — `Movie`\n' +
+            '⛩️ • <@&' + rid(gid, '1558484202184515734') + '> — `Anime`'
           );
         const m6 = await message.channel.send({ embeds: [notifEmbed] });
         for (const emoji of ['🔔', '🎮', '🎬', '⛩️']) {

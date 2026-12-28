@@ -645,7 +645,7 @@ const CATEGORIES = {
   shop: { title: '🛍️ Shop & Roles', cmds: ['shop', 'buy', 'sell', 'inv', 'roleshop', 'buyrole', 'equip', 'unequip', 'myroles'] },
   games: { title: '🎮 Games', cmds: ['slots', 'rps', 'chessduel', 'trivia', 'imposter', 'imposterlearn', 'crystalstorm', 'cf', 'dice'] },
   garden: { title: '🌱 Garden', cmds: ['sow', 'water', 'fertilise', 'harvest', 'plants'] },
-  love: { title: '💞 Love', cmds: ['propose', 'breakup', 'marry', 'divorce', 'love', 'partner', 'ship'] },
+  love: { title: '💞 Love', cmds: ['propose', 'breakup', 'marry', 'divorce', 'lovie', 'partner', 'ship'] },
   social: { title: '🤝 Social', cmds: ['hug', 'pat', 'kiss', 'highfive', 'dance', 'laugh', 'blush', 'poke', 'pinch', 'bite', 'bonk', 'slap', 'punch'] },
   fun: { title: '✨ Fun', cmds: ['gay', 'lesbian', 'rate', 'pickup', 'roast', 'anonymous'] },
   utility: { title: '🧰 Utility', cmds: ['profile', 'cd', 'afk', 'snipe', 'setbirthday', 'updatebirthday', 'removebirthday', 'birthdays', 'userinfo', 'serverinfo'] }
@@ -2354,7 +2354,7 @@ client.on('messageCreate', async message => {
       return message.reply(`💔 <@${message.author.id}> threw the ring in a dumpster. <@${exId}>, you're free.`);
     }
 
-    if (command === 'love') {
+    if (command === 'lovie') {
       const user = await getUser(gid, message.author.id);
       if (!user.spouseId) return message.reply('Lovies need a spouse. `cry!marry` first.');
 

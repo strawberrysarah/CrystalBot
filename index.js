@@ -748,80 +748,223 @@ async function renderProfileCard(userDoc, member, rankStr, isVip, lookOverride) 
 // MAKE IT A QUOTE
 // ==========================================
 const QUOTE_THEMES = {
-  dark: ['#000000', '#16161d', '#ffffff', '#9ca3af'],
-  light: ['#ffffff', '#e8e8ee', '#14141a', '#5f6472'],
-  sakura: ['#4a1f38', '#a84f74', '#ffffff', '#ffc2d9'],
-  galaxy: ['#0b0b2a', '#3b1c6b', '#ffffff', '#5ef2ff'],
-  gold: ['#15110a', '#4a3810', '#fff4d6', '#f5c451']
+  crystal: ['#0b0918', '#2b1d5c', '#ffffff', '#b7a6ff'],
+  moonlight: ['#eef0ff', '#cfc6f5', '#1d1638', '#5b45b8'],
+  sakura: ['#2a0f22', '#7a355c', '#fff5fa', '#ffb3d4'],
+  galaxy: ['#050816', '#123a5c', '#f2fbff', '#67e8f9'],
+  gold: ['#100c05', '#453208', '#fff4d6', '#f5c451']
 };
 const QUOTE_FONTS = { sans: 'sans-serif', serif: 'serif', mono: 'monospace' };
 const nextKey = (obj, key) => { const keys = Object.keys(obj); return keys[(keys.indexOf(key) + 1) % keys.length]; };
 
-async function renderQuoteImage(text, author, name, look) {
-  const [from, to, color, muted] = QUOTE_THEMES[look.theme];
+// Emojis are drawn as images, so they show up even if the host has no emoji font
+const EMOJI_BASE = 'https://cdn.jsdelivr.net/npm/emoji-datasource-twitter@15.1.2/img/twitter/64/';
+const emojiCache = new Map();
+function loadEmoji(key) {
+  if (!emojiCache.has(key)) {
+    const urls = key.startsWith('custom:')
+      ? [`https://cdn.discordapp.com/emojis/${key.slice(7)}.png`]
+      : [key, `${key}-fe0f`, key.replace(/-fe0f/g, '')].map(k => `${EMOJI_BASE}${k}.png`);
+    emojiCache.set(key, (async () => {
+      for (const url of urls) {
+        try {
+          const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
+          if (res.ok) return await loadImage(Buffer.from(await res.arrayBuffer()));
+        } catch {}
+      }
+      emojiCache.delete(key);
+      return null;
+    })());
+  }
+  return emojiCache.get(key);
+}
+
+// Splits text into words made of letters and emoji images
+async function toWords(text) {
+  const words = [[]];
+  const segmenter = new Intl.Segmenter();
+  for (const part of text.normalize('NFKC').split(/(<a?:\w+:\d+>)/)) {
+    const custom = part.match(/^<a?:\w+:(\d+)>$/);
+    const pieces = custom ? [part] : [...segmenter.segment(part)].map(x => x.segment);
+    for (const piece of pieces) {
+      if (/^\s+$/.test(piece)) { words.push([]); continue; }
+      const isEmoji = custom || /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20E3/u.test(piece);
+      if (!isEmoji) { words[words.length - 1].push({ t: piece }); continue; }
+      const key = custom ? `custom:${custom[1]}` : [...piece].map(c => c.codePointAt(0).toString(16).padStart(4, '0')).join('-');
+      const img = await loadEmoji(key);
+      if (img) words[words.length - 1].push({ img });
+    }
+  }
+  return words.filter(w => w.length);
+}
+
+const atomWidth = (ctx, a, size) => a.img ? size * 1.15 : ctx.measureText(a.t).width;
+const lineWidth = (ctx, line, size) => line.reduce((sum, a) => sum + atomWidth(ctx, a, size), 0);
+
+function wrapWords(ctx, words, size, max) {
+  const lines = [[]];
+  for (const word of words) {
+    const line = lines[lines.length - 1];
+    const next = line.length ? [...line, { t: ' ' }, ...word] : [...word];
+    if (lineWidth(ctx, next, size) <= max) { lines[lines.length - 1] = next; continue; }
+    if (line.length) lines.push([]);
+    for (const atom of word) {
+      if (lineWidth(ctx, [...lines[lines.length - 1], atom], size) > max) lines.push([]);
+      lines[lines.length - 1].push(atom);
+    }
+  }
+  return lines;
+}
+
+// Draws one centred line of letters and emojis, shrinking it if it is too wide
+function drawLine(ctx, line, cx, y, size, color, font, max, style = '') {
+  let s = size;
+  ctx.font = `${style}${s}px ${font}`;
+  while (lineWidth(ctx, line, s) > max && s > 12) { s -= 1; ctx.font = `${style}${s}px ${font}`; }
+  let x = cx - lineWidth(ctx, line, s) / 2;
+  ctx.fillStyle = color;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  for (const a of line) {
+    if (a.img) ctx.drawImage(a.img, x + s * 0.07, y - s / 2, s, s);
+    else ctx.fillText(a.t, x, y);
+    x += atomWidth(ctx, a, s);
+  }
+}
+const oneLine = words => words.flatMap((w, i) => i ? [{ t: ' ' }, ...w] : w);
+
+function crystalShape(ctx, x, y, w, h, color, alpha) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(x, y - h); ctx.lineTo(x + w, y - h / 3); ctx.lineTo(x + w * 0.6, y + h); ctx.lineTo(x - w * 0.6, y + h); ctx.lineTo(x - w, y - h / 3);
+  ctx.closePath();
+  ctx.fill();
+  ctx.globalAlpha = alpha * 1.8;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x - w, y - h / 3); ctx.lineTo(x, y); ctx.lineTo(x + w, y - h / 3); ctx.moveTo(x, y - h); ctx.lineTo(x, y); ctx.lineTo(x, y + h);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function hexPath(ctx, cx, cy, r) {
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const t = -Math.PI / 2 + i * Math.PI / 3;
+    ctx.lineTo(cx + r * Math.cos(t), cy + r * Math.sin(t));
+  }
+  ctx.closePath();
+}
+
+async function renderQuoteImage(text, author, name, quoter, look) {
+  const [from, to, color, accent] = QUOTE_THEMES[look.theme];
   const font = QUOTE_FONTS[look.font];
-  const canvas = createCanvas(1000, 560);
+  const canvas = createCanvas(1000, 600);
   const ctx = canvas.getContext('2d');
-  const grad = ctx.createLinearGradient(0, 0, 1000, 560);
+  const grad = ctx.createLinearGradient(0, 0, 1000, 600);
   grad.addColorStop(0, from);
   grad.addColorStop(1, to);
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 1000, 560);
-  await avatarCircle(ctx, author, 190, 280, 135, muted);
-  if (look.bw) {
-    const img = ctx.getImageData(55, 145, 270, 270);
-    for (let i = 0; i < img.data.length; i += 4) {
-      const g = img.data[i] * 0.3 + img.data[i + 1] * 0.59 + img.data[i + 2] * 0.11;
-      img.data[i] = img.data[i + 1] = img.data[i + 2] = g;
-    }
-    ctx.putImageData(img, 55, 145);
-  }
+  ctx.fillRect(0, 0, 1000, 600);
 
-  // wrap the text, shrinking the font until it fits
-  let size = 58, lines;
+  const glow = ctx.createRadialGradient(190, 240, 40, 190, 240, 330);
+  glow.addColorStop(0, `${accent}66`);
+  glow.addColorStop(1, `${accent}00`);
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, 1000, 600);
+
+  // stars and crystals
+  for (let n = 0; n < 80; n++) circle(ctx, (n * 137 + 41) % 1000, (n * 89 + 23) % 600, n % 11 ? 1.4 : 3, `${accent}aa`);
+  [[945, 505, 34, 70], [892, 535, 22, 45], [975, 450, 16, 34], [50, 540, 24, 50], [92, 565, 15, 30], [940, 75, 14, 30]]
+    .forEach(([x, y, w, h]) => crystalShape(ctx, x, y, w, h, accent, 0.22));
+  ctx.strokeStyle = `${accent}77`;
+  ctx.lineWidth = 2;
+  drawRoundedRect(ctx, 18, 18, 964, 564, 26);
+  ctx.stroke();
+
+  // crystal-cut avatar
+  ctx.save();
+  hexPath(ctx, 190, 230, 135);
+  ctx.clip();
+  try {
+    ctx.drawImage(await loadImage(author.displayAvatarURL({ extension: 'png', forceStatic: true, size: 512 })), 55, 95, 270, 270);
+  } catch {}
+  ctx.restore();
+  if (look.bw) {
+    const img = ctx.getImageData(55, 95, 270, 270);
+    for (let i = 0; i < img.data.length; i += 4) {
+      const p = i / 4, x = (p % 270) - 135, y = Math.floor(p / 270) - 135;
+      if (Math.abs(x) > 117 || Math.abs(x) * 0.577 + Math.abs(y) > 135) continue;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = img.data[i] * 0.3 + img.data[i + 1] * 0.59 + img.data[i + 2] * 0.11;
+    }
+    ctx.putImageData(img, 55, 95);
+  }
+  ctx.save();
+  ctx.shadowColor = accent;
+  ctx.shadowBlur = 30;
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 6;
+  hexPath(ctx, 190, 230, 138);
+  ctx.stroke();
+  ctx.restore();
+  ctx.strokeStyle = `${accent}88`;
+  ctx.lineWidth = 2;
+  hexPath(ctx, 190, 230, 153);
+  ctx.stroke();
+
+  drawLine(ctx, oneLine(await toWords(name)), 190, 420, 36, color, 'sans-serif', 300, 'bold ');
+  drawLine(ctx, oneLine(await toWords(`@${author.username}`)), 190, 462, 26, accent, 'sans-serif', 300);
+
+  // the quote itself, shrunk until it fits
+  const words = await toWords(text);
+  let size = 56, lines;
   do {
     ctx.font = `${size}px ${font}`;
-    lines = [''];
-    for (const word of text.split(' ')) {
-      let line = `${lines[lines.length - 1]} ${word}`.trim();
-      if (ctx.measureText(line).width <= 560) { lines[lines.length - 1] = line; continue; }
-      if (lines[lines.length - 1]) lines.push('');
-      for (const ch of word) {
-        if (ctx.measureText(lines[lines.length - 1] + ch).width > 560) lines.push('');
-        lines[lines.length - 1] += ch;
-      }
-    }
-    size -= 3;
-  } while (lines.length * size * 1.3 > 360 && size > 24);
+    lines = wrapWords(ctx, words, size, 540);
+    size -= 2;
+  } while (lines.length * (size + 2) * 1.3 > 320 && size > 20);
+  size += 2;
 
-  const step = (size + 3) * 1.25;
-  let y = 255 - ((lines.length - 1) * step) / 2;
+  ctx.fillStyle = `${accent}55`;
+  ctx.font = 'bold 150px serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = color;
-  for (const line of lines) { ctx.fillText(line, 660, y); y += step; }
-  ctx.fillStyle = muted;
-  ctx.font = `italic 34px ${font}`;
-  ctx.fillText(`- ${name}`, 660, y + 20, 560);
+  ctx.fillText('“', 395, 110);
+  ctx.fillText('”', 915, 440);
+  let y = 270 - ((lines.length - 1) * size * 1.3) / 2;
+  for (const line of lines) { drawLine(ctx, line, 655, y, size, color, font, 540); y += size * 1.3; }
+
+  // divider with a small crystal, then the credit line
+  ctx.fillStyle = `${accent}88`;
+  ctx.fillRect(180, 505, 290, 2);
+  ctx.fillRect(530, 505, 290, 2);
+  crystalShape(ctx, 500, 506, 10, 18, accent, 0.55);
+  drawLine(ctx, oneLine(await toWords(`Quoted by ${quoter}, showing their peak unemployment 🥹🥹`)), 500, 545, 26, accent, 'sans-serif', 760, 'italic ');
   return canvas.toBuffer('image/png');
 }
 
 async function makeItAQuote(message, args, isStaff) {
-  if (!message.reference?.messageId) return message.reply('Reply to a message with `cry!miq`. Extras: `dark light sakura galaxy gold` `sans serif mono` `bw`');
+  if (!message.reference?.messageId) return message.reply('Reply to a message with `cry!miq`. Extras: `crystal moonlight sakura galaxy gold` `sans serif mono` `bw`');
   const target = await message.fetchReference().catch(() => null);
   if (!target) return message.reply('That message vanished.');
-  const text = target.cleanContent.replace(/<a?:\w+:\d+>|[\p{Extended_Pictographic}\uFE0F\u200D]/gu, '').replace(/\s+/g, ' ').trim();
+  const text = target.cleanContent.replace(/\s+/g, ' ').trim();
   if (!text) return message.reply('Nothing to quote. I need actual words.');
-  if (text.length > 220) return message.reply('That is an essay, not a quote. 220 characters max.');
+  if (text.length > 300) return message.reply('That is an essay, not a quote. 300 characters max.');
 
   const words = args.map(a => a.toLowerCase());
   const look = {
-    theme: words.find(w => Object.hasOwn(QUOTE_THEMES, w)) || 'dark',
+    theme: words.find(w => Object.hasOwn(QUOTE_THEMES, w)) || 'crystal',
     font: words.find(w => Object.hasOwn(QUOTE_FONTS, w)) || 'serif',
     bw: words.includes('bw')
   };
-  const name = target.member?.displayName || target.author.username;
-  const draw = async () => new AttachmentBuilder(await renderQuoteImage(text, target.author, name, look), { name: 'quote.png' });
+  const member = await message.guild.members.fetch(target.author.id).catch(() => null);
+  const name = member?.displayName || target.author.globalName || target.author.username;
+  const quoter = message.member.displayName || message.author.username;
+  const draw = async () => new AttachmentBuilder(await renderQuoteImage(text, target.author, name, quoter, look), { name: 'quote.png' });
   const button = (id, labelText, style = ButtonStyle.Secondary) => new ButtonBuilder().setCustomId(id).setLabel(labelText).setStyle(style);
   const row = () => new ActionRowBuilder().addComponents(
     button('q_theme', `Theme: ${look.theme}`), button('q_font', `Font: ${look.font}`),

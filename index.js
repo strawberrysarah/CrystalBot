@@ -348,6 +348,14 @@ const plantDocSchema = new mongoose.Schema({
 const userProfileSchema = new mongoose.Schema({
   userId: { type: String, required: true },
   guildId: { type: String, required: true },
+  decosOwned: { type: [String], default: [] },
+  deco: {
+    bg: String,
+    frame: String,
+    accent: String,
+    badges: { type: [String], default: [] },
+    quote: String
+  },
   balance: { type: Number, default: 100 },
   bank: { type: Number, default: 0 },
   level: { type: Number, default: 1 },
@@ -551,31 +559,6 @@ async function renderBoardCard(mode, rows, you) {
   return canvas.toBuffer('image/png');
 }
 
-async function renderProfileCard(userDoc, member, rankStr, isVip) {
-  const { canvas, ctx } = baseCard(1000, 700);
-  await avatarCircle(ctx, member.user, 150, 160, 100, UI.accent);
-  label(ctx, member.user.username, 290, 100, 56, UI.text, 'left', 670);
-  label(ctx, `${isVip ? 'VIP  |  ' : ''}${userDoc.equippedRole || 'Default Prism'}`, 290, 165, 36, UI.accent, 'left', 670);
-  label(ctx, `Wealth rank ${rankStr}`, 290, 220, 34, UI.muted);
-  const need = getRequiredXp(userDoc.level || 1);
-  label(ctx, `Level ${userDoc.level || 1}`, 40, 320, 40);
-  label(ctx, `${userDoc.exp || 0} / ${need} XP`, 960, 320, 34, UI.muted, 'right');
-  bar(ctx, 40, 355, 920, 34, (userDoc.exp || 0) / need, UI.accent);
-  const stats = [
-    ['CRYSTALS', (userDoc.balance || 0).toLocaleString('en-US')],
-    ['STATUS', userDoc.spouseId ? 'Married' : userDoc.datingPartnerId ? 'Dating' : 'Single'],
-    ['BLOOMS', `${userDoc.harvestedPlants?.length || 0}`],
-    ['LOVIES', `${userDoc.loviesCount || 0}`]
-  ];
-  stats.forEach(([k, v], i) => {
-    const x = 40 + (i % 2) * 470, y = 420 + Math.floor(i / 2) * 135;
-    box(ctx, x, y, 450, 120);
-    label(ctx, k, x + 30, y + 35, 28, UI.muted);
-    label(ctx, v, x + 30, y + 83, 46, UI.text, 'left', 390);
-  });
-  return canvas.toBuffer('image/png');
-}
-
 async function renderPlantsCard(userDoc, username) {
   const { canvas, ctx } = baseCard(1000, 560, UI.green);
   label(ctx, `${username}'s garden`, 40, 80, 56, UI.text, 'left', 920);
@@ -606,6 +589,151 @@ async function renderWelcomeCard(member) {
   label(ctx, 'WELCOME', 350, 100, 44, UI.accent);
   label(ctx, member.user.username, 350, 185, 66, UI.text, 'left', 610);
   label(ctx, `Member #${member.guild.memberCount}`, 350, 270, 40, UI.muted);
+  return canvas.toBuffer('image/png');
+}
+
+// ==========================================
+// PROFILE DECORATIONS
+// ==========================================
+const DECOS = {
+  midnight: { type: 'bg', name: 'Midnight', price: 15000, colors: ['#05060f', '#1c2451'] },
+  ocean: { type: 'bg', name: 'Ocean', price: 20000, colors: ['#062a3f', '#0f6d80'] },
+  sunset: { type: 'bg', name: 'Sunset', price: 25000, colors: ['#3b1c4a', '#c2603f'] },
+  sakura: { type: 'bg', name: 'Sakura', price: 35000, colors: ['#4a1f38', '#a84f74'] },
+  galaxy: { type: 'bg', name: 'Galaxy', price: 50000, colors: ['#0b0b2a', '#3b1c6b'], stars: true },
+  goldring: { type: 'frame', name: 'Gold Ring', price: 20000 },
+  doublering: { type: 'frame', name: 'Double Ring', price: 30000 },
+  neon: { type: 'frame', name: 'Neon', price: 45000 },
+  flowercrown: { type: 'frame', name: 'Flower Crown', price: 75000 },
+  pink: { type: 'accent', name: 'Pink', price: 12000, color: '#ffc2d9' },
+  cyan: { type: 'accent', name: 'Cyan', price: 12000, color: '#5ef2ff' },
+  gold: { type: 'accent', name: 'Gold', price: 12000, color: '#f5c451' },
+  mint: { type: 'accent', name: 'Mint', price: 12000, color: '#7ef0b2' },
+  red: { type: 'accent', name: 'Red', price: 12000, color: '#ff6b6b' },
+  moon: { type: 'badge', name: 'Moon', price: 10000 },
+  heart: { type: 'badge', name: 'Heart', price: 10000 },
+  star: { type: 'badge', name: 'Star', price: 10000 },
+  flame: { type: 'badge', name: 'Flame', price: 10000 },
+  butterfly: { type: 'badge', name: 'Butterfly', price: 10000 },
+  vipgold: { type: 'theme', name: 'VIP Gold', price: 0, colors: ['#15110a', '#4a3810'], vipOnly: true }
+};
+const findDeco = input => {
+  const id = (input || '').toLowerCase().replace(/[^a-z]/g, '');
+  return Object.hasOwn(DECOS, id) ? { id, ...DECOS[id] } : null;
+};
+
+// Returns a copy of the user's look with one item put on
+function wearing(current, item) {
+  const look = { bg: current?.bg, frame: current?.frame, accent: current?.accent, badges: [...(current?.badges || [])], quote: current?.quote };
+  if (item.type === 'theme') Object.assign(look, { bg: item.id, frame: 'doublering', accent: 'gold' });
+  else if (item.type === 'badge') look.badges = [...look.badges.filter(b => b !== item.id), item.id].slice(-3);
+  else look[item.type] = item.id;
+  return look;
+}
+
+function circle(ctx, x, y, r, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+// Badges are drawn as shapes, so they work on hosts with no emoji fonts
+function drawBadge(ctx, type, x, y) {
+  circle(ctx, x, y, 27, 'rgba(0,0,0,0.45)');
+  if (type === 'moon') { circle(ctx, x, y, 16, '#ffe08a'); circle(ctx, x + 8, y - 5, 14, '#24202f'); return; }
+  if (type === 'butterfly') {
+    [[-9, -7, 11], [9, -7, 11], [-8, 9, 8], [8, 9, 8]].forEach(([dx, dy, r]) => circle(ctx, x + dx, y + dy, r, '#8fd3ff'));
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(x - 2, y - 14, 4, 30);
+    return;
+  }
+  ctx.beginPath();
+  if (type === 'heart') {
+    ctx.fillStyle = '#ff6b8a';
+    ctx.moveTo(x, y + 16);
+    ctx.bezierCurveTo(x - 28, y - 4, x - 10, y - 24, x, y - 7);
+    ctx.bezierCurveTo(x + 10, y - 24, x + 28, y - 4, x, y + 16);
+  } else if (type === 'flame') {
+    ctx.fillStyle = '#ff8a3d';
+    ctx.moveTo(x, y - 19);
+    ctx.bezierCurveTo(x + 4, y - 8, x + 17, y - 2, x + 13, y + 9);
+    ctx.bezierCurveTo(x + 8, y + 22, x - 14, y + 20, x - 13, y + 5);
+    ctx.bezierCurveTo(x - 12, y - 6, x - 2, y - 6, x, y - 19);
+  } else {
+    ctx.fillStyle = '#ffd34d';
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 ? 8 : 18, t = -Math.PI / 2 + i * Math.PI / 5;
+      ctx.lineTo(x + r * Math.cos(t), y + r * Math.sin(t));
+    }
+  }
+  ctx.fill();
+}
+
+function drawRing(ctx, x, y, r, color, width, glow = 0) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.shadowColor = color;
+  ctx.shadowBlur = glow;
+  ctx.stroke();
+  ctx.restore();
+}
+
+async function renderProfileCard(userDoc, member, rankStr, isVip, lookOverride) {
+  const look = lookOverride || userDoc.deco || {};
+  const bg = DECOS[look.bg];
+  const accent = DECOS[look.accent]?.color || UI.accent;
+  const { canvas, ctx } = baseCard(1000, 700, accent);
+  if (bg) {
+    const grad = ctx.createLinearGradient(0, 0, 1000, 700);
+    grad.addColorStop(0, bg.colors[0]);
+    grad.addColorStop(1, bg.colors[1]);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 10, 1000, 690);
+    if (bg.stars) for (let n = 0; n < 100; n++) circle(ctx, (n * 137) % 1000, 10 + (n * 71) % 690, n % 9 ? 1.5 : 3, 'rgba(255,255,255,0.7)');
+  }
+
+  await avatarCircle(ctx, member.user, 150, 160, 95);
+  const ringColor = look.frame === 'goldring' ? UI.gold : accent;
+  drawRing(ctx, 150, 160, 102, ringColor, 8, look.frame === 'neon' ? 30 : 0);
+  if (look.frame === 'doublering') drawRing(ctx, 150, 160, 118, ringColor, 4);
+  if (look.frame === 'flowercrown') {
+    for (let n = 0; n < 7; n++) {
+      const t = Math.PI * (1.12 + n * 0.127), x = 150 + 108 * Math.cos(t), y = 160 + 108 * Math.sin(t);
+      for (let p = 0; p < 5; p++) circle(ctx, x + 11 * Math.cos(p * 1.256), y + 11 * Math.sin(p * 1.256), 9, n % 2 ? '#ffffff' : '#ff9fc2');
+      circle(ctx, x, y, 7, '#ffd34d');
+    }
+  }
+
+  label(ctx, member.user.username, 300, 90, 58, UI.text, 'left', 660);
+  label(ctx, `${isVip ? 'VIP  |  ' : ''}${userDoc.equippedRole || 'Default Prism'}`, 300, 152, 34, accent, 'left', 660);
+  label(ctx, `Wealth rank ${rankStr}`, 300, 200, 30, '#d5d5e0');
+  (look.badges || []).forEach((b, i) => drawBadge(ctx, b, 327 + i * 65, 253));
+  if (look.quote) label(ctx, `“${look.quote}”`, 40, 325, 34, UI.text, 'left', 920, false);
+
+  const need = getRequiredXp(userDoc.level || 1);
+  label(ctx, `Level ${userDoc.level || 1}`, 40, 385, 38);
+  label(ctx, `${userDoc.exp || 0} / ${need} XP`, 960, 385, 30, '#d5d5e0', 'right');
+  box(ctx, 40, 415, 920, 30, 'rgba(0,0,0,0.4)');
+  bar(ctx, 40, 415, 920, 30, 0, accent);
+  const ratio = Math.min(1, (userDoc.exp || 0) / need);
+  if (ratio > 0) box(ctx, 40, 415, Math.max(40, 920 * ratio), 30, accent);
+
+  const stats = [
+    ['CRYSTALS', (userDoc.balance || 0).toLocaleString('en-US')],
+    ['STATUS', userDoc.spouseId ? 'Married' : userDoc.datingPartnerId ? 'Dating' : 'Single'],
+    ['BLOOMS', `${userDoc.harvestedPlants?.length || 0}`],
+    ['LOVIES', `${userDoc.loviesCount || 0}`]
+  ];
+  stats.forEach(([k, v], i) => {
+    const x = 40 + (i % 2) * 470, y = 470 + Math.floor(i / 2) * 110;
+    box(ctx, x, y, 450, 100, 'rgba(0,0,0,0.38)');
+    label(ctx, k, x + 25, y + 28, 24, '#d5d5e0');
+    label(ctx, v, x + 25, y + 68, 40, UI.text, 'left', 400);
+  });
   return canvas.toBuffer('image/png');
 }
 
@@ -643,7 +771,7 @@ const getConfig = guildId => GuildConfig.findOneAndUpdate({ guildId }, {}, { ups
 // One list drives both cry!help and cry!disable
 const CATEGORIES = {
   economy: { title: '💎 Economy', cmds: ['work', 'daily', 'beg', 'bal', 'pay', 'lb', 'rank'] },
-  shop: { title: '🛍️ Shop & Roles', cmds: ['shop', 'buy', 'sell', 'inv', 'roleshop', 'buyrole', 'equip', 'unequip', 'myroles'] },
+  shop: { title: '🛍️ Shop & Roles', cmds: ['shop', 'buy', 'sell', 'inv', 'roleshop', 'buyrole', 'equip', 'unequip', 'myroles', 'decoshop', 'preview', 'buydeco', 'equipdeco', 'unequipdeco', 'mydecos', 'quote'] },
   games: { title: '🎮 Games', cmds: ['slots', 'rps', 'chessduel', 'trivia', 'imposter', 'imposterlearn', 'crystalstorm', 'cf', 'dice'] },
   garden: { title: '🌱 Garden', cmds: ['sow', 'water', 'fertilise', 'harvest', 'plants'] },
   love: { title: '💞 Love', cmds: ['propose', 'breakup', 'marry', 'divorce', 'love', 'partner', 'ship'] },
@@ -662,7 +790,7 @@ function helpPage(page) {
 
 function adminPanel() {
   return panel('Staff Commands', [
-    '### 🛡️ Moderation', '`ban` `unban` `mute` `unmute` `warn` `warnings` `clearwarns` `purge` `lock` `unlock`',
+    '### 🛡️ Moderation', '`ban` `unban` `mute` `unmute` `warn` `warnings` `clearwarns` `clearquote` `purge` `lock` `unlock`',
     '### ⚙️ Server setup', '`createroles` `setup-roles` `poll` `ticketsetup`',
     '### 🔕 Turn commands off or on', '`disable <name> [#channel]`', '`enable <name> [#channel]`', '`disabled`',
     `Names: any command, \`all\`, or ${Object.keys(CATEGORIES).map(k => `\`${k}\``).join(' ')}`,
@@ -2327,6 +2455,85 @@ client.on('messageCreate', async message => {
         }
       });
       return;
+    }
+
+    if (command === 'clearquote') {
+      if (!can(PermissionFlagsBits.ModerateMembers)) return message.reply('You need the Timeout Members permission for this.');
+      const target = message.mentions.users.first();
+      if (!target) return message.reply('Usage: `cry!clearquote @user`');
+      await User.updateOne({ guildId: gid, userId: target.id }, { $unset: { 'deco.quote': 1 } });
+      return message.reply(`Removed the profile quote of **${target.username}**.`);
+    }
+
+    if (command === 'decoshop') {
+      const groups = [['bg', '🖼️ Backgrounds'], ['frame', '⭕ Frames'], ['accent', '🎨 Accent Colours'], ['badge', '🏅 Badges']];
+      const body = groups.map(([type, title]) => `### ${title}\n` + Object.entries(DECOS).filter(([, d]) => d.type === type)
+        .map(([id, d]) => `\`${id}\` ${d.price.toLocaleString()}`).join('\n')).join('\n');
+      const vipLine = isVip ? '\n### 👑 VIP\n`vipgold` yours, obviously' : '';
+      return message.reply({ embeds: [panel('✨ Deco Shop', `${body}${vipLine}\n\nQuote: **free** with \`cry!quote <text>\``).setFooter({ text: 'cry!preview <id> before you splurge' })] });
+    }
+
+    if (['preview', 'buydeco', 'equipdeco'].includes(command)) {
+      const item = findDeco(args.join(''));
+      if (!item || (item.vipOnly && !isVip)) return message.reply(`No such deco. Try \`cry!${command} sakura\` or check \`cry!decoshop\`.`);
+      const user = await getUser(gid, message.author.id);
+      const owns = isVip || user.decosOwned.includes(item.id);
+
+      if (command === 'preview') {
+        const cd = checkCooldown(`${gid}_preview_${message.author.id}`, 10000);
+        if (cd > 0 && !isVip) return message.reply(`⏳ The fitting room is busy. **${cd}s**.`);
+        const buffer = await renderProfileCard(user, message.member, 'preview', isVip, wearing(user.deco, item));
+        return message.reply({ content: owns ? `Looking good. \`cry!equipdeco ${item.id}\` to wear it.` : `**${item.name}**: ${item.price.toLocaleString()} ${cryCoin}. \`cry!buydeco ${item.id}\``, files: [new AttachmentBuilder(buffer, { name: 'preview.png' })] });
+      }
+
+      if (command === 'buydeco') {
+        if (owns) return message.reply(isVip ? `VIPs don't pay. Just \`cry!equipdeco ${item.id}\` 💅` : 'You already own that one.');
+        // one atomic update, so spamming the command can't charge twice
+        const bought = await User.findOneAndUpdate(
+          { guildId: gid, userId: message.author.id, balance: { $gte: item.price }, decosOwned: { $ne: item.id } },
+          { $inc: { balance: -item.price }, $push: { decosOwned: item.id } },
+          { new: true });
+        if (!bought) return message.reply(`**${item.name}** costs **${item.price.toLocaleString()}** ${cryCoin}. Your wallet said "lol".`);
+        return message.reply(`🛍️ **${item.name}** is yours. Put it on with \`cry!equipdeco ${item.id}\`.`);
+      }
+
+      if (!owns) return message.reply(`You don't own **${item.name}** yet. Try \`cry!preview ${item.id}\`.`);
+      const look = wearing(user.deco, item);
+      await User.updateOne({ guildId: gid, userId: message.author.id }, { $set: { deco: look } });
+      return message.reply(`✨ **${item.name}** equipped. Check \`cry!profile\`, superstar.`);
+    }
+
+    if (command === 'unequipdeco') {
+      const raw = (args.join('') || '').toLowerCase();
+      const item = findDeco(raw);
+      const set = {};
+      const user = await getUser(gid, message.author.id);
+      if (raw === 'all') Object.assign(set, { 'deco.bg': null, 'deco.frame': null, 'deco.accent': null, 'deco.badges': [] });
+      else if (item?.type === 'badge') set['deco.badges'] = [...(user.deco?.badges || [])].filter(b => b !== item.id);
+      else if (item?.type === 'theme') Object.assign(set, { 'deco.bg': null, 'deco.frame': null, 'deco.accent': null });
+      else if (item) set[`deco.${item.type}`] = null;
+      else if (['bg', 'frame', 'accent'].includes(raw)) set[`deco.${raw}`] = null;
+      else if (raw === 'badges') set['deco.badges'] = [];
+      else return message.reply('Take off what? `cry!unequipdeco <id | bg | frame | accent | badges | all>`');
+      await User.updateOne({ guildId: gid, userId: message.author.id }, { $set: set });
+      return message.reply('Removed. Back to basics.');
+    }
+
+    if (command === 'mydecos') {
+      const user = await getUser(gid, message.author.id);
+      const owned = isVip ? 'Everything. You are the VIP 💅' : user.decosOwned.map(id => `\`${id}\``).join(' ') || 'Nothing yet. Tragic.';
+      return message.reply({ embeds: [panel(`🎀 ${message.author.username}'s Decos`, owned).setFooter({ text: 'cry!equipdeco <id>' })] });
+    }
+
+    if (command === 'quote') {
+      // canvas cannot draw emojis on most hosts, so they are stripped
+      const text = args.join(' ').replace(/<a?:\w+:\d+>|<[@#][!&]?\d+>|[\p{Extended_Pictographic}\uFE0F\u200D]/gu, '').replace(/\s+/g, ' ').trim();
+      if (!text) return message.reply('Say something iconic: `cry!quote <text>` (or `cry!quote clear`). Text only.');
+      if (text.length > 60) return message.reply(`Too long, poet. **${text.length}/60** characters.`);
+      await getUser(gid, message.author.id);
+      const clear = text.toLowerCase() === 'clear';
+      await User.updateOne({ guildId: gid, userId: message.author.id }, clear ? { $unset: { 'deco.quote': 1 } } : { $set: { 'deco.quote': text } });
+      return message.reply(clear ? 'Quote removed. Mysterious.' : '✍️ Saved. Very deep. Check `cry!profile`.');
     }
 
     if (command === 'breakup') {

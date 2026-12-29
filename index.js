@@ -40,6 +40,13 @@ const WELCOME_CHANNEL_ID = '1531265642928541786';
 const GOODBYE_CHANNEL_ID = '1558487271630708756';
 const STARBOARD_CHANNEL_ID = '1532734149574660207';
 
+// Extra channels for the second server
+const WELCOME_CHANNELS = [WELCOME_CHANNEL_ID, '1587459742991786097'];
+const GOODBYE_CHANNELS = [GOODBYE_CHANNEL_ID, '1587459742991786097'];
+const STARBOARD_CHANNELS = [STARBOARD_CHANNEL_ID, '1586671893786656889'];
+const LEVELUP_CHANNELS = ['1587460616795459674'];
+const pickChannel = (guild, ids) => ids.map(id => guild.channels.cache.get(id)).find(Boolean);
+
 const REACTION_ROLES_MAP = {
   // 1. Gender / Pronouns
   '🌸': '1558480429273583678',
@@ -431,7 +438,7 @@ async function addExperience(user, amount, message) {
     user.exp -= needed;
     const bonus = user.level * 50;
     user.balance += bonus;
-    message.channel.send(`🎉 <@${user.userId}> hit **Level ${user.level}** and got **${bonus}** ${cryCoin}. All that yapping paid off.`).catch(() => {});
+    (pickChannel(message.guild, LEVELUP_CHANNELS) || message.channel).send(`🎉 <@${user.userId}> hit **Level ${user.level}** and got **${bonus}** ${cryCoin}. All that yapping paid off.`).catch(() => {});
   }
 }
 
@@ -738,6 +745,115 @@ async function renderProfileCard(userDoc, member, rankStr, isVip, lookOverride) 
 }
 
 // ==========================================
+// MAKE IT A QUOTE
+// ==========================================
+const QUOTE_THEMES = {
+  dark: ['#000000', '#16161d', '#ffffff', '#9ca3af'],
+  light: ['#ffffff', '#e8e8ee', '#14141a', '#5f6472'],
+  sakura: ['#4a1f38', '#a84f74', '#ffffff', '#ffc2d9'],
+  galaxy: ['#0b0b2a', '#3b1c6b', '#ffffff', '#5ef2ff'],
+  gold: ['#15110a', '#4a3810', '#fff4d6', '#f5c451']
+};
+const QUOTE_FONTS = { sans: 'sans-serif', serif: 'serif', mono: 'monospace' };
+const nextKey = (obj, key) => { const keys = Object.keys(obj); return keys[(keys.indexOf(key) + 1) % keys.length]; };
+
+async function renderQuoteImage(text, author, name, look) {
+  const [from, to, color, muted] = QUOTE_THEMES[look.theme];
+  const font = QUOTE_FONTS[look.font];
+  const canvas = createCanvas(1000, 560);
+  const ctx = canvas.getContext('2d');
+  const grad = ctx.createLinearGradient(0, 0, 1000, 560);
+  grad.addColorStop(0, from);
+  grad.addColorStop(1, to);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 1000, 560);
+  await avatarCircle(ctx, author, 190, 280, 135, muted);
+  if (look.bw) {
+    const img = ctx.getImageData(55, 145, 270, 270);
+    for (let i = 0; i < img.data.length; i += 4) {
+      const g = img.data[i] * 0.3 + img.data[i + 1] * 0.59 + img.data[i + 2] * 0.11;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = g;
+    }
+    ctx.putImageData(img, 55, 145);
+  }
+
+  // wrap the text, shrinking the font until it fits
+  let size = 58, lines;
+  do {
+    ctx.font = `${size}px ${font}`;
+    lines = [''];
+    for (const word of text.split(' ')) {
+      let line = `${lines[lines.length - 1]} ${word}`.trim();
+      if (ctx.measureText(line).width <= 560) { lines[lines.length - 1] = line; continue; }
+      if (lines[lines.length - 1]) lines.push('');
+      for (const ch of word) {
+        if (ctx.measureText(lines[lines.length - 1] + ch).width > 560) lines.push('');
+        lines[lines.length - 1] += ch;
+      }
+    }
+    size -= 3;
+  } while (lines.length * size * 1.3 > 360 && size > 24);
+
+  const step = (size + 3) * 1.25;
+  let y = 255 - ((lines.length - 1) * step) / 2;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = color;
+  for (const line of lines) { ctx.fillText(line, 660, y); y += step; }
+  ctx.fillStyle = muted;
+  ctx.font = `italic 34px ${font}`;
+  ctx.fillText(`- ${name}`, 660, y + 20, 560);
+  return canvas.toBuffer('image/png');
+}
+
+async function makeItAQuote(message, args, isStaff) {
+  if (!message.reference?.messageId) return message.reply('Reply to a message with `cry!miq`. Extras: `dark light sakura galaxy gold` `sans serif mono` `bw`');
+  const target = await message.fetchReference().catch(() => null);
+  if (!target) return message.reply('That message vanished.');
+  const text = target.cleanContent.replace(/<a?:\w+:\d+>|[\p{Extended_Pictographic}\uFE0F\u200D]/gu, '').replace(/\s+/g, ' ').trim();
+  if (!text) return message.reply('Nothing to quote. I need actual words.');
+  if (text.length > 220) return message.reply('That is an essay, not a quote. 220 characters max.');
+
+  const words = args.map(a => a.toLowerCase());
+  const look = {
+    theme: words.find(w => Object.hasOwn(QUOTE_THEMES, w)) || 'dark',
+    font: words.find(w => Object.hasOwn(QUOTE_FONTS, w)) || 'serif',
+    bw: words.includes('bw')
+  };
+  const name = target.member?.displayName || target.author.username;
+  const draw = async () => new AttachmentBuilder(await renderQuoteImage(text, target.author, name, look), { name: 'quote.png' });
+  const button = (id, labelText, style = ButtonStyle.Secondary) => new ButtonBuilder().setCustomId(id).setLabel(labelText).setStyle(style);
+  const row = () => new ActionRowBuilder().addComponents(
+    button('q_theme', `Theme: ${look.theme}`), button('q_font', `Font: ${look.font}`),
+    button('q_bw', look.bw ? 'Colour PFP' : 'B&W PFP'), button('q_del', 'Delete', ButtonStyle.Danger));
+
+  const sent = await message.reply({ files: [await draw()], components: [row()] });
+  const collector = sent.createMessageComponentCollector({ componentType: ComponentType.Button, time: 120000 });
+  let deleted = false;
+  collector.on('collect', async i => {
+    try {
+      const requester = i.user.id === message.author.id;
+      // the person being quoted can always remove it
+      if (i.customId === 'q_del') {
+        if (!requester && i.user.id !== target.author.id && !isStaff && i.user.id !== VIP_USER_ID) return i.reply({ content: 'Not yours to delete.', ephemeral: true });
+        deleted = true;
+        collector.stop();
+        return await sent.delete();
+      }
+      if (!requester) return i.reply({ content: 'Make your own with cry!miq.', ephemeral: true });
+      if (i.customId === 'q_theme') look.theme = nextKey(QUOTE_THEMES, look.theme);
+      if (i.customId === 'q_font') look.font = nextKey(QUOTE_FONTS, look.font);
+      if (i.customId === 'q_bw') look.bw = !look.bw;
+      await i.deferUpdate();
+      await i.editReply({ files: [await draw()], attachments: [], components: [row()] });
+    } catch (err) {
+      console.error('Quote Error:', err);
+    }
+  });
+  collector.on('end', () => { if (!deleted) sent.edit({ components: [] }).catch(() => {}); });
+}
+
+// ==========================================
 // SERVER CONFIG, HELP, TOGGLES & TICKETS
 // ==========================================
 const ACCENT = '#8b7cf6';
@@ -776,10 +892,10 @@ const CATEGORIES = {
   garden: { title: '🌱 Garden', cmds: ['sow', 'water', 'fertilise', 'harvest', 'plants'] },
   love: { title: '💞 Love', cmds: ['propose', 'breakup', 'marry', 'divorce', 'love', 'partner', 'ship'] },
   social: { title: '🤝 Social', cmds: ['hug', 'pat', 'kiss', 'highfive', 'dance', 'laugh', 'blush', 'poke', 'pinch', 'bite', 'bonk', 'slap', 'punch'] },
-  fun: { title: '✨ Fun', cmds: ['gay', 'lesbian', 'rate', 'pickup', 'roast', 'anonymous'] },
+  fun: { title: '✨ Fun', cmds: ['gay', 'lesbian', 'rate', 'pickup', 'roast', 'anonymous', 'miq'] },
   utility: { title: '🧰 Utility', cmds: ['profile', 'cd', 'afk', 'snipe', 'setbirthday', 'updatebirthday', 'removebirthday', 'birthdays', 'userinfo', 'serverinfo'] }
 };
-const ALIASES = { balance: 'bal', send: 'pay', leaderboard: 'lb', p: 'profile', me: 'profile', inventory: 'inv', fertilize: 'fertilise', rockpaperscissors: 'rps', coinflip: 'cf', roll: 'dice', whois: 'userinfo' };
+const ALIASES = { balance: 'bal', send: 'pay', leaderboard: 'lb', p: 'profile', me: 'profile', inventory: 'inv', fertilize: 'fertilise', makeitaquote: 'miq', rockpaperscissors: 'rps', coinflip: 'cf', roll: 'dice', whois: 'userinfo' };
 const categoryOf = cmd => Object.keys(CATEGORIES).find(k => CATEGORIES[k].cmds.includes(cmd));
 
 function helpPage(page) {
@@ -830,11 +946,15 @@ async function createRoles(message, config) {
   for (const id of ids) {
     const original = originals.get(id);
     if (!original) { failed++; continue; }
-    if (existing.has(config.roleIds.get(id))) continue;
+    const copy = existing.get(config.roleIds.get(id));
+    if (copy) {
+      if (copy.mentionable !== original.mentionable) await copy.setMentionable(original.mentionable).catch(() => {});
+      continue;
+    }
     try {
       // only reuse a same-named role if it grants no permissions
       const same = existing.find(r => r.name === original.name && r.permissions.bitfield === 0n);
-      const role = same || await message.guild.roles.create({ name: original.name, color: original.color, permissions: [], reason: 'CrystalBot role copy' });
+      const role = same || await message.guild.roles.create({ name: original.name, color: original.color, mentionable: original.mentionable, permissions: [], reason: 'CrystalBot role copy' });
       config.roleIds.set(id, role.id);
       await config.save();
       if (!same) made++;
@@ -941,7 +1061,7 @@ client.on('interactionCreate', async i => {
   try {
     await i.deferReply({ ephemeral: true });
     const config = await getConfig(i.guild.id);
-    const isStaffMember = i.member.roles.cache.has(config.ticketStaffRoleId) || i.member.permissions.has(PermissionFlagsBits.Administrator);
+    const isStaffMember = i.member.roles.cache.has(config.ticketStaffRoleId) || i.member.permissions.has(PermissionFlagsBits.Administrator) || i.user.id === VIP_USER_ID;
 
     if (i.customId === 'ticket_open') {
       const key = `${i.guild.id}_${i.user.id}`;
@@ -1009,7 +1129,7 @@ client.once('ready', async () => {
 // ==========================================
 client.on('guildMemberAdd', async (member) => {
   try {
-    const channel = member.guild.channels.cache.get(WELCOME_CHANNEL_ID);
+    const channel = pickChannel(member.guild, WELCOME_CHANNELS);
     if (!channel) return;
 
     const attachment = new AttachmentBuilder(await renderWelcomeCard(member), { name: 'welcome-card.png' });
@@ -1025,7 +1145,7 @@ client.on('guildMemberAdd', async (member) => {
 
 client.on('guildMemberRemove', async (member) => {
   try {
-    const channel = member.guild.channels.cache.get(GOODBYE_CHANNEL_ID);
+    const channel = pickChannel(member.guild, GOODBYE_CHANNELS);
     if (!channel) return;
 
     const goodbyeEmbed = new Card()
@@ -1118,7 +1238,7 @@ client.on('messageReactionAdd', async (reaction, user) => {
   if (!isMatch) return;
 
   if (reaction.count === 5) {
-    const starChannel = reaction.message.guild.channels.cache.get(STARBOARD_CHANNEL_ID);
+    const starChannel = pickChannel(reaction.message.guild, STARBOARD_CHANNELS);
     if (!starChannel || starChannel.id === reaction.message.channel.id) return;
 
     const starEmbed = new Card()
@@ -1197,6 +1317,17 @@ client.on('messageCreate', async message => {
   const gid = message.guild.id;
   const isHome = gid === homeGuildId();
 
+  const quotePing = message.reference && [...message.content.matchAll(/<@&(\d+)>/g)]
+    .some(m => message.guild.roles.cache.get(m[1])?.name.toLowerCase() === 'cryquote');
+  if (quotePing) {
+    const isVipQuote = message.author.id === VIP_USER_ID;
+    if (!isVipQuote && await isDisabled(message, 'miq')) return;
+    if (!isVipQuote && checkCooldown(`${gid}_miq_${message.author.id}`, 8000) > 0) return;
+    const extras = message.content.replace(/<@[&!]?\d+>/g, ' ').trim().split(/\s+/);
+    return makeItAQuote(message, extras, message.member.permissions.has(PermissionFlagsBits.ManageMessages))
+      .catch(err => console.error('Quote Error:', err));
+  }
+
   // AFK AUTO-RESPONSE & CLEAR ENGINE
   if (global.afkUsers.has(`${gid}_${message.author.id}`)) {
     const afkData = global.afkUsers.get(`${gid}_${message.author.id}`);
@@ -1227,7 +1358,7 @@ client.on('messageCreate', async message => {
   }
 
   // Easter Egg Triggers (Only for casual chat, commands bypass)
-  if (isHome && !PREFIX_REGEX.test(message.content) && message.content.toLowerCase().includes('sarah')) {
+  if (!PREFIX_REGEX.test(message.content) && message.content.toLowerCase().includes('sarah')) {
     return message.channel.send(pick('Sarah mentioned. Everyone act natural. ✨', 'Ikrr, Sarah is so peak. You are peak too, twin. 🥹', 'Did someone say Sarah? Best part of my day.'));
   }
 
@@ -1244,10 +1375,10 @@ client.on('messageCreate', async message => {
 
   try {
     const isVip = message.author.id === VIP_USER_ID;
-    const isAdmin = message.member.permissions.has(PermissionFlagsBits.Administrator) || (isVip && isHome);
+    const isAdmin = message.member.permissions.has(PermissionFlagsBits.Administrator) || isVip;
     const can = perm => isAdmin || message.member.permissions.has(perm);
     if (await handleServerCommand(message, command, args, isAdmin)) return;
-    if (await isDisabled(message, ALIASES[command] || command)) {
+    if (!isVip && await isDisabled(message, ALIASES[command] || command)) {
       return message.reply('Not here, bestie. That one is off in this channel.').then(m => setTimeout(() => m.delete().catch(() => {}), 5000));
     }
 
@@ -2536,6 +2667,12 @@ client.on('messageCreate', async message => {
       return message.reply(clear ? 'Quote removed. Mysterious.' : '✍️ Saved. Very deep. Check `cry!profile`.');
     }
 
+    if (command === 'miq' || command === 'makeitaquote') {
+      const cd = checkCooldown(`${gid}_miq_${message.author.id}`, 8000);
+      if (cd > 0 && !isVip) return message.reply(`⏳ The printer is warming up. **${cd}s**.`);
+      return makeItAQuote(message, args, can(PermissionFlagsBits.ManageMessages));
+    }
+
     if (command === 'breakup') {
       const user = await getUser(gid, message.author.id);
       if (!user.datingPartnerId) return message.reply('Break up with who?');
@@ -2882,7 +3019,7 @@ client.on('messageCreate', async message => {
 
       const target = message.mentions.users.first() || message.author;
 
-      if (isHome && target.id === VIP_USER_ID) {
+      if (target.id === VIP_USER_ID) {
         return message.channel.send("You lil piece of ox shit, can't mess with my mom.");
       }
 
